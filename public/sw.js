@@ -1,6 +1,7 @@
 const CACHE_PREFIX = "pocket-media-processor";
 const CACHE_NAME = "__CACHE_NAME__";
 const PRECACHE_URLS = __PRECACHE_MANIFEST__;
+const BASE_PATH = "__BASE_PATH__";
 
 async function precache() {
   const cache = await caches.open(CACHE_NAME);
@@ -20,7 +21,7 @@ async function networkFirstNavigation(request) {
   try {
     return await fetch(request);
   } catch {
-    const fallback = await caches.match("/index.html");
+    const fallback = await caches.match(`${BASE_PATH}index.html`);
     if (fallback) {
       return fallback;
     }
@@ -125,7 +126,10 @@ async function handleSharePost(request) {
 
   try {
     const id = await persistSharedMedia(media);
-    return Response.redirect(new URL(`/session/${id}`, self.location.origin), 303);
+    return Response.redirect(
+      new URL(`${BASE_PATH}session/${id}`, self.location.origin),
+      303,
+    );
   } catch (error) {
     const status =
       error && (error.name === "QuotaExceededError" || error.code === 22) ? 507 : 500;
@@ -153,7 +157,7 @@ if (typeof self !== "undefined") {
     if (
       request.method === "POST" &&
       requestUrl.origin === self.location.origin &&
-      requestUrl.pathname === "/share"
+      requestUrl.pathname === `${BASE_PATH}share`
     ) {
       event.respondWith(handleSharePost(request));
       return;

@@ -1432,7 +1432,7 @@ function showSession(session: {
     discardButton.hidden = false;
   }
   updateActionButtons();
-  history.replaceState(null, "", `/session/${session.id}`);
+  history.replaceState(null, "", `${import.meta.env.BASE_URL}session/${session.id}`);
 }
 
 async function restoreSession(): Promise<void> {
@@ -1449,7 +1449,7 @@ async function restoreSession(): Promise<void> {
     const session = await getSession(id);
     if (!session) {
       setStatus("This media session was discarded or is no longer stored.", true);
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", import.meta.env.BASE_URL);
       try {
         await cleanupAbandonedSessions(null);
       } catch {
@@ -1510,7 +1510,7 @@ discardButton?.addEventListener("click", async () => {
       shareButton.hidden = !isShareApiAvailable();
     }
     setStatus("Media session discarded.");
-    history.replaceState(null, "", "/");
+    history.replaceState(null, "", import.meta.env.BASE_URL);
   } catch (error) {
     setStatus(storageErrorMessage(error), true);
   } finally {
@@ -1580,5 +1580,7 @@ void restoreSession();
 updateActionButtons();
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
-  void navigator.serviceWorker.register("/sw.js", { scope: "/" });
+  void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, {
+    scope: import.meta.env.BASE_URL,
+  });
 }

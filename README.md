@@ -79,6 +79,7 @@ Sample media fixtures for manual checks are in `tests/fixtures/media`.
 
 This repository includes a GitHub Actions workflow at `.github/workflows/pages.yml`.
 When you push to `main` (or run it manually), it builds the app and deploys `dist` to GitHub Pages.
+The build uses the repository name as the Vite base path, so assets and the PWA manifest work at a project Pages URL such as `https://<user>.github.io/media-editor/`.
 
 The PWA shell uses Vite at root scope. A secure context is required for service worker installation and PWA installation. Use `http://localhost` for local development. Use HTTPS for every network deployment; the preview server is for local build inspection, not a public Android install.
 

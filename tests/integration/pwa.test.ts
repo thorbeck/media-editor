@@ -29,7 +29,23 @@ describe("PWA build", () => {
     ]);
   });
 
-  test("uses root standalone manifest metadata", () => {
+  test("prefixes app shell and built assets with the GitHub Pages base", () => {
+    const distDir = mkdtempSync(join(tmpdir(), "media-editor-dist-base-"));
+    temporaryDirectories.push(distDir);
+    mkdirSync(join(distDir, "assets"));
+    writeFileSync(join(distDir, "index.html"), "<main></main>");
+    writeFileSync(join(distDir, "manifest.webmanifest"), "{}");
+    writeFileSync(join(distDir, "sw.js"), "service worker");
+    writeFileSync(join(distDir, "assets", "app.js"), "console.log()");
+
+    expect(getPrecacheEntries(distDir, "/media-editor/")).toEqual([
+      "/media-editor/assets/app.js",
+      "/media-editor/index.html",
+      "/media-editor/manifest.webmanifest",
+    ]);
+  });
+
+  test("uses relative standalone manifest metadata", () => {
     const manifest = JSON.parse(
       readFileSync(join(process.cwd(), "public", "manifest.webmanifest"), "utf8"),
     ) as {
@@ -49,11 +65,11 @@ describe("PWA build", () => {
     };
 
     expect(manifest.name).toBe("Pocket media processor");
-    expect(manifest.start_url).toBe("/");
-    expect(manifest.scope).toBe("/");
+    expect(manifest.start_url).toBe("./");
+    expect(manifest.scope).toBe("./");
     expect(manifest.display).toBe("standalone");
     expect(manifest.share_target).toEqual({
-      action: "/share",
+      action: "./share",
       method: "POST",
       enctype: "multipart/form-data",
       params: {
@@ -75,7 +91,7 @@ describe("PWA build", () => {
   test("handles only the in-scope share POST in the service worker", () => {
     const source = readFileSync(join(process.cwd(), "public", "sw.js"), "utf8");
 
-    expect(source).toContain('requestUrl.pathname === "/share"');
+    expect(source).toContain("requestUrl.pathname === `${BASE_PATH}share`");
     expect(source).toContain('formData.get("media")');
     expect(source).toContain("await persistSharedMedia(media)");
     expect(source).toContain("303");

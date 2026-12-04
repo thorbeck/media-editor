@@ -5,12 +5,21 @@ import { defineConfig, type Plugin } from "vite";
 
 const CACHE_PREFIX = "pocket-media-processor";
 
-export function getPrecacheEntries(distDir: string): string[] {
+function normalizeBasePath(basePath: string): string {
+  const withLeadingSlash = basePath.startsWith("/") ? basePath : `/${basePath}`;
+  return withLeadingSlash.endsWith("/") ? withLeadingSlash : `${withLeadingSlash}/`;
+}
+
+export function getPrecacheEntries(distDir: string, basePath = "/"): string[] {
   if (!existsSync(distDir)) {
     return [];
   }
 
-  const entries = new Set<string>(["/index.html", "/manifest.webmanifest"]);
+  const normalizedBase = normalizeBasePath(basePath);
+  const entries = new Set<string>([
+    `${normalizedBase}index.html`,
+    `${normalizedBase}manifest.webmanifest`,
+  ]);
 
   function visit(directory: string): void {
     for (const name of readdirSync(directory, { withFileTypes: true })) {
@@ -22,21 +31,22 @@ export function getPrecacheEntries(distDir: string): string[] {
           .replace(distDir, "")
           .replace(/\\/g, "/")
           .replace(/^\/+/, "");
-        entries.add(`/${relativePath}`);
+        entries.add(`${normalizedBase}${relativePath}`);
       }
     }
   }
 
   visit(distDir);
-  entries.delete("/sw.js");
+  entries.delete(`${normalizedBase}sw.js`);
   return [...entries].sort();
 }
 
-function createCacheName(entries: string[], distDir: string): string {
+function createCacheName(entries: string[], distDir: string, basePath: string): string {
   const hash = createHash("sha256");
   for (const entry of entries) {
     hash.update(entry);
-    const filePath = join(distDir, entry.replace(/^\/+/, ""));
+    const relativePath = entry.slice(basePath.length).replace(/^\/+/, "");
+    const filePath = join(distDir, relativePath);
     if (existsSync(filePath)) {
       hash.update(readFileSync(filePath));
     }
@@ -51,8 +61,9 @@ function serviceWorkerPlugin(): Plugin {
       order: "post",
       handler() {
         const distDir = join(process.cwd(), "dist");
-        const entries = getPrecacheEntries(distDir);
-        const cacheName = createCacheName(entries, distDir);
+        const basePath = normalizeBasePath(process.env.VITE_BASE_PATH ?? "/");
+        const entries = getPrecacheEntries(distDir, basePath);
+        const cacheName = createCacheName(entries, distDir, basePath);
         const sourcePath = join(distDir, "sw.js");
         if (!existsSync(sourcePath)) {
           throw new Error("Built service worker not found.");
@@ -60,7 +71,8 @@ function serviceWorkerPlugin(): Plugin {
 
         const source = readFileSync(sourcePath, "utf8")
           .replace("__CACHE_NAME__", cacheName)
-          .replace("__PRECACHE_MANIFEST__", JSON.stringify(entries));
+          .replace("__PRECACHE_MANIFEST__", JSON.stringify(entries))
+          .replaceAll("__BASE_PATH__", basePath);
         writeFileSync(sourcePath, source);
       },
     },
@@ -68,5 +80,6 @@ function serviceWorkerPlugin(): Plugin {
 }
 
 export default defineConfig({
+  base: process.env.VITE_BASE_PATH ?? "/",
   plugins: [serviceWorkerPlugin()],
 });
