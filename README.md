@@ -67,6 +67,11 @@ npm run build
 npm run preview
 ```
 
+### GitHub Pages deployment
+
+This repository includes a GitHub Actions workflow at `.github/workflows/pages.yml`.
+When you push to `main` (or run it manually), it builds the app and deploys `dist` to GitHub Pages.
+
 The PWA shell uses Vite at root scope. A secure context is required for service worker installation and PWA installation. Use `http://localhost` for local development. Use HTTPS for every network deployment; the preview server is for local build inspection, not a public Android install.
 
 To test installation on Android:
