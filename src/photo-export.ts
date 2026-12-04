@@ -1,5 +1,12 @@
 import { fitWithin, GpuRendererError, WebGlPhotoRenderer } from "./photo-renderer";
 import type { PhotoStyleSettings } from "./style-config";
+import {
+  createPhotoGeometry,
+  drawPhotoGeometryToCanvas,
+  getNaturalCropSize,
+  getRotatedSourceSize,
+  type PhotoGeometry,
+} from "./photo-geometry";
 
 export async function decodePhoto(
   blob: Blob,
@@ -29,26 +36,46 @@ export async function decodePhoto(
 export async function renderPhotoToBlob(
   blob: Blob,
   settings: PhotoStyleSettings,
+  geometry: PhotoGeometry = createPhotoGeometry(),
 ): Promise<Blob> {
   const decoded = await decodePhoto(blob);
+  const sourceSize = { width: decoded.width, height: decoded.height };
+  const rotated = getRotatedSourceSize(sourceSize, geometry.rotationTurns);
+  const naturalSize = getNaturalCropSize(sourceSize, geometry);
+  const sourceCanvas = document.createElement("canvas");
+  drawPhotoGeometryToCanvas(
+    decoded.image,
+    sourceSize,
+    geometry,
+    sourceCanvas,
+    Math.max(rotated.width, rotated.height),
+  );
+  if (
+    sourceCanvas.width !== naturalSize.width ||
+    sourceCanvas.height !== naturalSize.height
+  ) {
+    throw new GpuRendererError(
+      "The browser could not prepare the selected photo region.",
+    );
+  }
   const canvas = document.createElement("canvas");
-  canvas.width = decoded.width;
-  canvas.height = decoded.height;
+  canvas.width = sourceCanvas.width;
+  canvas.height = sourceCanvas.height;
 
   const renderer = new WebGlPhotoRenderer(canvas);
   try {
     const maximumTextureSize = renderer.getMaximumTextureSize();
     const fitted = fitWithin(
-      decoded.width,
-      decoded.height,
+      sourceCanvas.width,
+      sourceCanvas.height,
       maximumTextureSize,
     );
-    if (fitted.width !== decoded.width || fitted.height !== decoded.height) {
+    if (fitted.width !== sourceCanvas.width || fitted.height !== sourceCanvas.height) {
       throw new GpuRendererError(
         `This GPU supports textures up to ${maximumTextureSize}px. The photo is too large for full-resolution export.`,
       );
     }
-    renderer.setSource(decoded.image, decoded.width, decoded.height);
+    renderer.setSource(sourceCanvas, sourceCanvas.width, sourceCanvas.height);
     if (!renderer.render({ style: settings.style, strength: settings.strength })) {
       throw new GpuRendererError("The styled export could not be rendered.");
     }

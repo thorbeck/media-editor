@@ -33,6 +33,8 @@ Make everyday mobile media look the way I like, with as little interaction as po
 
 Vite + TypeScript; native DOM and Web Components where useful; service worker; IndexedDB for presets and incoming files; WebGL 2 for shared rendering; WebCodecs and Mediabunny for video container handling. Use workers where profiling justifies them. Treat SDR sRGB photos and SDR H.264/AAC MP4 video as the initial export targets. HDR preservation is not a first-release requirement; detect unsupported inputs or warn about dynamic-range loss rather than silently mangling colors.
 
+Photo geometry uses browser-oriented decoded source pixels as its coordinate system. Preview and export apply clockwise 90-degree turns, fine straightening around the source center, and the selected crop, in that order. Crop coordinates stay inside the valid, unblanked image content. Export uses the selected crop at its natural available resolution without intentional upscaling.
+
 ## First release
 
 Photos first, then single short video clips. Photo styling, crop and native sharing are the first useful milestone. Auto alignment follows once manual geometry is reliable. Video shares the color/style pipeline and supports manual framing, but automatic video stabilization or per-frame alignment is not required. Initial video export target is at most 1080p (long edge up to 1920 px, preserving orientation/aspect), at source frame rate where supported. Do not upscale. Preserve audio when supported; never silently drop it.

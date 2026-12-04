@@ -121,6 +121,7 @@ label {
   object-fit: contain;
   border-radius: 0.75rem;
   background: #111016;
+  touch-action: none;
 }
 
 .preview-controls {
@@ -234,6 +235,84 @@ label {
 
 .compare-original:focus-visible,
 .tune-row input:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+
+.crop-panel {
+  width: 100%;
+  border: 1px solid var(--surface-border);
+  border-radius: 0.75rem;
+  background: #211e28;
+}
+
+.crop-panel summary {
+  min-height: 44px;
+  padding: 0.75rem 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.crop-controls {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0 0.75rem 0.75rem;
+}
+
+.crop-grid {
+  display: grid;
+  grid-template-columns: minmax(6.5rem, 1fr) minmax(8rem, 2fr);
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.crop-grid label {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.25rem;
+  min-height: 44px;
+  align-content: center;
+  font-weight: 700;
+}
+
+.crop-grid select,
+.crop-grid input {
+  width: 100%;
+  min-height: 44px;
+  accent-color: var(--accent);
+}
+
+.crop-grid output {
+  font-variant-numeric: tabular-nums;
+}
+
+.crop-action-row {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.crop-action-row button,
+.crop-panel summary:focus-visible {
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--surface-border);
+  border-radius: 0.625rem;
+  color: #f7f4fa;
+  background: #2f2a3a;
+  cursor: pointer;
+}
+
+.crop-action-row .crop-apply {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.crop-action-row button:focus-visible,
+.crop-grid select:focus-visible,
+.crop-grid input:focus-visible {
   outline: 3px solid #fff;
   outline-offset: 3px;
 }

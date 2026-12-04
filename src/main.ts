@@ -6,7 +6,7 @@ import {
 } from "./media-session-store";
 import { importMediaFile, parseSessionId, storageErrorMessage } from "./media-import";
 import { ExportManager, type ExportSource } from "./export-manager";
-import { fitWithin, GpuRendererError, WebGlPhotoRenderer } from "./photo-renderer";
+import { GpuRendererError, WebGlPhotoRenderer } from "./photo-renderer";
 import { decodePhoto, renderPhotoToBlob } from "./photo-export";
 import {
   clonePhotoStyleSettings,
@@ -16,6 +16,16 @@ import {
   type PhotoStyleSettings,
 } from "./style-config";
 import { readDefaultPreset, writeDefaultPreset } from "./preset-store";
+import {
+  CROP_ASPECT_LABELS,
+  clampStraightening,
+  clonePhotoGeometry,
+  createPhotoGeometry,
+  drawPhotoGeometryToCanvas,
+  rotatePhotoGeometry,
+  setCropAspect,
+  type CropAspect,
+} from "./photo-geometry";
 
 const input = document.querySelector<HTMLInputElement>("#media-input");
 const status = document.querySelector<HTMLElement>("#import-status");
@@ -33,6 +43,8 @@ let activeSavedPhotoSettings = createDefaultStyleSettings();
 let activePhotoRenderer: WebGlPhotoRenderer | null = null;
 let presetLoaded = false;
 const presetLoadPromise = readDefaultPreset();
+let activePhotoGeometry = createPhotoGeometry();
+let cropEditSnapshot = createPhotoGeometry();
 
 function setStatus(message: string, isError = false): void {
   if (!status) {
@@ -119,7 +131,11 @@ function installPhotoExport(source: {
       style: { ...activePhotoSettings.style },
       strength: activePhotoSettings.strength,
     } satisfies PhotoStyleSettings;
-    const styledBlob = await renderPhotoToBlob(exportSource.blob, settings);
+    const styledBlob = await renderPhotoToBlob(
+      exportSource.blob,
+      settings,
+      clonePhotoGeometry(activePhotoGeometry),
+    );
     if (activeSessionId !== sessionId) {
       throw new GpuRendererError("The media session changed.");
     }
@@ -220,6 +236,8 @@ async function setupPhotoEditor(
     presetLoaded = true;
   }
   activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
+  activePhotoGeometry = createPhotoGeometry();
+  cropEditSnapshot = createPhotoGeometry();
   if (presetLoad.warning) {
     setStatus(presetLoad.warning, true);
   }
@@ -247,7 +265,15 @@ async function setupPhotoEditor(
   tuneControls.className = "tune-controls";
   tunePanel.append(tuneSummary, tuneControls);
 
-  controls.append(compareButton, tunePanel);
+  const cropPanel = document.createElement("details");
+  cropPanel.className = "crop-panel";
+  const cropSummary = document.createElement("summary");
+  cropSummary.textContent = "Crop";
+  const cropControls = document.createElement("div");
+  cropControls.className = "crop-controls";
+  cropPanel.append(cropSummary, cropControls);
+
+  controls.append(compareButton, cropPanel, tunePanel);
   editor.replaceChildren(canvas, controls);
 
   try {
@@ -258,33 +284,28 @@ async function setupPhotoEditor(
     const renderer = new WebGlPhotoRenderer(canvas);
     activePhotoRenderer = renderer;
     const maximumTextureSize = renderer.getMaximumTextureSize();
-    const previewSize = fitWithin(
-      decoded.width,
-      decoded.height,
-      Math.min(1200, maximumTextureSize),
-    );
-    canvas.width = previewSize.width;
-    canvas.height = previewSize.height;
-    let previewSource: TexImageSource = decoded.image;
-    let previewSourceWidth = decoded.width;
-    let previewSourceHeight = decoded.height;
-    if (decoded.width > maximumTextureSize || decoded.height > maximumTextureSize) {
-      const sourceCanvas = document.createElement("canvas");
-      sourceCanvas.width = previewSize.width;
-      sourceCanvas.height = previewSize.height;
-      const context = sourceCanvas.getContext("2d");
-      if (!context) {
-        throw new GpuRendererError("The browser could not prepare the photo preview.");
-      }
-      context.drawImage(decoded.image, 0, 0, previewSize.width, previewSize.height);
-      previewSource = sourceCanvas;
-      previewSourceWidth = previewSize.width;
-      previewSourceHeight = previewSize.height;
-    }
-    renderer.setSource(previewSource, previewSourceWidth, previewSourceHeight);
+    let previewGeometryCanvas = document.createElement("canvas");
+
+    const updateGeometryPreview = (): void => {
+      drawPhotoGeometryToCanvas(
+        decoded.image,
+        { width: decoded.width, height: decoded.height },
+        activePhotoGeometry,
+        previewGeometryCanvas,
+        Math.min(1200, maximumTextureSize),
+      );
+      canvas.width = previewGeometryCanvas.width;
+      canvas.height = previewGeometryCanvas.height;
+      renderer.setSource(
+        previewGeometryCanvas,
+        previewGeometryCanvas.width,
+        previewGeometryCanvas.height,
+      );
+    };
 
     let comparingOriginal = false;
     const renderPreview = (): void => {
+      updateGeometryPreview();
       if (!renderer.render({
         style: activePhotoSettings.style,
         strength: activePhotoSettings.strength,
@@ -490,6 +511,235 @@ async function setupPhotoEditor(
       }
     });
 
+    const aspectSelect = document.createElement("select");
+    aspectSelect.id = "photo-crop-aspect";
+    aspectSelect.setAttribute("aria-label", "Crop aspect ratio");
+    for (const aspect of [
+      "original",
+      "free",
+      "1:1",
+      "4:5",
+      "9:16",
+      "16:9",
+    ] as CropAspect[]) {
+      const option = document.createElement("option");
+      option.value = aspect;
+      option.textContent = CROP_ASPECT_LABELS[aspect];
+      aspectSelect.append(option);
+    }
+
+    const straighteningInput = document.createElement("input");
+    straighteningInput.type = "range";
+    straighteningInput.min = "-45";
+    straighteningInput.max = "45";
+    straighteningInput.step = "0.1";
+    straighteningInput.setAttribute("aria-label", "Fine straightening degrees");
+    const straighteningOutput = document.createElement("output");
+    straighteningOutput.textContent = "0.0°";
+
+    const zoomInput = document.createElement("input");
+    zoomInput.type = "range";
+    zoomInput.min = "0.1";
+    zoomInput.max = "1";
+    zoomInput.step = "0.01";
+    zoomInput.setAttribute("aria-label", "Crop zoom");
+    const zoomOutput = document.createElement("output");
+    zoomOutput.textContent = "100%";
+
+    const rotationRow = document.createElement("div");
+    rotationRow.className = "crop-action-row";
+    const rotateLeft = document.createElement("button");
+    rotateLeft.type = "button";
+    rotateLeft.textContent = "Rotate left";
+    const rotateRight = document.createElement("button");
+    rotateRight.type = "button";
+    rotateRight.textContent = "Rotate right";
+    rotationRow.append(rotateLeft, rotateRight);
+
+    const positionRow = document.createElement("div");
+    positionRow.className = "crop-action-row";
+    const positionButtons = [
+      ["Left", -0.05, 0],
+      ["Right", 0.05, 0],
+      ["Up", 0, -0.05],
+      ["Down", 0, 0.05],
+    ] as const;
+    for (const [label, deltaX, deltaY] of positionButtons) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.setAttribute("aria-label", `Move crop ${label.toLowerCase()}`);
+      button.addEventListener("click", () => {
+        activePhotoGeometry.crop = {
+          ...activePhotoGeometry.crop,
+          x: activePhotoGeometry.crop.x + deltaX,
+          y: activePhotoGeometry.crop.y + deltaY,
+        };
+        syncCropControls();
+        renderPreview();
+      });
+      positionRow.append(button);
+    }
+
+    const cropActions = document.createElement("div");
+    cropActions.className = "crop-action-row";
+    const resetGeometry = document.createElement("button");
+    resetGeometry.type = "button";
+    resetGeometry.textContent = "Reset";
+    const cancelGeometry = document.createElement("button");
+    cancelGeometry.type = "button";
+    cancelGeometry.textContent = "Cancel";
+    const applyGeometry = document.createElement("button");
+    applyGeometry.type = "button";
+    applyGeometry.className = "crop-apply";
+    applyGeometry.textContent = "Apply";
+    cropActions.append(resetGeometry, cancelGeometry, applyGeometry);
+
+    const cropGrid = document.createElement("div");
+    cropGrid.className = "crop-grid";
+    const aspectLabel = document.createElement("label");
+    aspectLabel.htmlFor = aspectSelect.id;
+    aspectLabel.textContent = "Aspect";
+    const straightLabel = document.createElement("label");
+    straightLabel.htmlFor = straighteningInput.id = "photo-straightening";
+    straightLabel.textContent = "Straighten";
+    const zoomLabel = document.createElement("label");
+    zoomLabel.htmlFor = zoomInput.id = "photo-crop-zoom";
+    zoomLabel.textContent = "Zoom";
+    straightLabel.append(straighteningInput, straighteningOutput);
+    zoomLabel.append(zoomInput, zoomOutput);
+    cropGrid.append(
+      aspectLabel,
+      aspectSelect,
+      straightLabel,
+      zoomLabel,
+      rotationRow,
+      positionRow,
+      cropActions,
+    );
+    cropControls.append(cropGrid);
+
+    const syncCropControls = (): void => {
+      aspectSelect.value = activePhotoGeometry.aspect;
+      straighteningInput.value = String(activePhotoGeometry.straighteningDegrees);
+      straighteningOutput.textContent =
+        `${activePhotoGeometry.straighteningDegrees.toFixed(1)}°`;
+      zoomInput.value = String(activePhotoGeometry.crop.scale);
+      zoomOutput.textContent = `${Math.round(activePhotoGeometry.crop.scale * 100)}%`;
+    };
+
+    cropPanel.addEventListener("toggle", () => {
+      if (cropPanel.open) {
+        cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
+        syncCropControls();
+      }
+    });
+
+    aspectSelect.addEventListener("change", () => {
+      activePhotoGeometry = setCropAspect(
+        activePhotoGeometry,
+        aspectSelect.value as CropAspect,
+      );
+      syncCropControls();
+      renderPreview();
+    });
+
+    straighteningInput.addEventListener("input", () => {
+      activePhotoGeometry.straighteningDegrees = clampStraightening(
+        straighteningInput.valueAsNumber,
+      );
+      straighteningOutput.textContent =
+        `${activePhotoGeometry.straighteningDegrees.toFixed(1)}°`;
+      renderPreview();
+    });
+
+    zoomInput.addEventListener("input", () => {
+      activePhotoGeometry.crop.scale = zoomInput.valueAsNumber;
+      zoomOutput.textContent = `${Math.round(activePhotoGeometry.crop.scale * 100)}%`;
+      renderPreview();
+    });
+
+    rotateLeft.addEventListener("click", () => {
+      activePhotoGeometry = rotatePhotoGeometry(activePhotoGeometry, false);
+      syncCropControls();
+      renderPreview();
+    });
+    rotateRight.addEventListener("click", () => {
+      activePhotoGeometry = rotatePhotoGeometry(activePhotoGeometry, true);
+      syncCropControls();
+      renderPreview();
+    });
+
+    resetGeometry.addEventListener("click", () => {
+      activePhotoGeometry = createPhotoGeometry();
+      syncCropControls();
+      renderPreview();
+      setStatus("Geometry reset to the oriented source.");
+    });
+    cancelGeometry.addEventListener("click", () => {
+      activePhotoGeometry = clonePhotoGeometry(cropEditSnapshot);
+      syncCropControls();
+      renderPreview();
+      cropPanel.open = false;
+      setStatus("Crop changes cancelled.");
+    });
+    applyGeometry.addEventListener("click", () => {
+      cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
+      cropPanel.open = false;
+      scheduleCurrentExport();
+      setStatus("Crop geometry applied.");
+    });
+
+    const pointerPositions = new Map<number, { x: number; y: number }>();
+    let pinchDistance = 0;
+    canvas.addEventListener("pointerdown", (event) => {
+      if (!cropPanel.open) {
+        return;
+      }
+      canvas.setPointerCapture(event.pointerId);
+      pointerPositions.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pointerPositions.size === 2) {
+        const [first, second] = [...pointerPositions.values()];
+        pinchDistance = Math.hypot(second.x - first.x, second.y - first.y);
+      }
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      if (!cropPanel.open || !pointerPositions.has(event.pointerId)) {
+        return;
+      }
+      const previous = pointerPositions.get(event.pointerId);
+      if (!previous) {
+        return;
+      }
+      pointerPositions.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pointerPositions.size === 2) {
+        const [first, second] = [...pointerPositions.values()];
+        const distance = Math.hypot(second.x - first.x, second.y - first.y);
+        if (pinchDistance > 0) {
+          activePhotoGeometry.crop.scale = Math.min(
+            1,
+            Math.max(0.1, activePhotoGeometry.crop.scale * (distance / pinchDistance)),
+          );
+          pinchDistance = distance;
+          syncCropControls();
+          renderPreview();
+        }
+      } else {
+        const bounds = canvas.getBoundingClientRect();
+        activePhotoGeometry.crop.x += (event.clientX - previous.x) / bounds.width;
+        activePhotoGeometry.crop.y += (event.clientY - previous.y) / bounds.height;
+        syncCropControls();
+        renderPreview();
+      }
+    });
+    const releasePointer = (event: PointerEvent): void => {
+      pointerPositions.delete(event.pointerId);
+      pinchDistance = 0;
+    };
+    canvas.addEventListener("pointerup", releasePointer);
+    canvas.addEventListener("pointercancel", releasePointer);
+
+    syncCropControls();
     syncTuneControls();
 
     const setComparison = (active: boolean): void => {
@@ -527,7 +777,7 @@ async function setupPhotoEditor(
     });
     canvas.addEventListener("webglcontextrestored", () => {
       setStatus("Graphics context restored.");
-      renderer.setSource(previewSource, previewSourceWidth, previewSourceHeight);
+      updateGeometryPreview();
       renderPreview();
     });
 
