@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { fitVideoExportSize } from "./video-export";
+import { fitVideoExportSize } from "../../../src/video/video-export";
 
 describe("video export sizing", () => {
   test("fits landscape video within 1920x1080 without upscaling", () => {

@@ -5,8 +5,8 @@ import {
   createDefaultStyleSettings,
   NEUTRAL_PHOTO_STYLE,
   serializePhotoStyleSettings,
-} from "./style-config";
-import { normalizeStoredPreset, PRESET_VERSION } from "./preset-store";
+} from "../../../src/photo/style-config";
+import { normalizeStoredPreset, PRESET_VERSION } from "../../../src/core/preset-store";
 
 describe("photo style configuration", () => {
   test("neutral settings are an identity-style configuration", () => {

@@ -3,19 +3,19 @@ import {
   cleanupAbandonedSessions,
   discardSession,
   getSession,
-} from "./media-session-store";
-import { importMediaFile, parseSessionId, storageErrorMessage } from "./media-import";
-import { ExportManager, type ExportSource } from "./export-manager";
-import { GpuRendererError, WebGlPhotoRenderer } from "./photo-renderer";
-import { decodePhoto, renderPhotoToBlob } from "./photo-export";
+} from "../core/media-session-store";
+import { importMediaFile, parseSessionId, storageErrorMessage } from "../core/media-import";
+import { ExportManager, type ExportSource } from "../core/export-manager";
+import { GpuRendererError, WebGlPhotoRenderer } from "../photo/photo-renderer";
+import { decodePhoto, renderPhotoToBlob } from "../photo/photo-export";
 import {
   clonePhotoStyleSettings,
   createDefaultStyleSettings,
   PHOTO_STYLE_RANGES,
   type PhotoStyle,
   type PhotoStyleSettings,
-} from "./style-config";
-import { readDefaultPreset, writeDefaultPreset } from "./preset-store";
+} from "../photo/style-config";
+import { readDefaultPreset, writeDefaultPreset } from "../core/preset-store";
 import {
   CROP_ASPECT_LABELS,
   clampStraightening,
@@ -25,17 +25,17 @@ import {
   rotatePhotoGeometry,
   setCropAspect,
   type CropAspect,
-} from "./photo-geometry";
+} from "../photo/photo-geometry";
 import {
   analyzeOrientedPhotoTilt,
   isAutoAlignEnabled,
   setAutoAlignEnabled,
-} from "./photo-auto-align";
+} from "../photo/photo-auto-align";
 import {
   detectVideoDynamicRangeWarning,
   VideoSessionAdapter,
-} from "./video-session-adapter";
-import { exportVideoToMp4 } from "./video-export";
+} from "../video/video-session-adapter";
+import { exportVideoToMp4 } from "../video/video-export";
 
 const input = document.querySelector<HTMLInputElement>("#media-input");
 const status = document.querySelector<HTMLElement>("#import-status");

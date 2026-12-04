@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseSessionId, validateMediaFile } from "./media-import";
+import { parseSessionId, validateMediaFile } from "../../../src/core/media-import";
 
 describe("media import", () => {
   test("parses only session URLs", () => {

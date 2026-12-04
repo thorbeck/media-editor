@@ -3,7 +3,7 @@ import {
   canPlayLocalVideoType,
   detectVideoDynamicRangeWarning,
   isHtmlVideoPlaybackSupported,
-} from "./video-session-adapter";
+} from "../../../src/video/video-session-adapter";
 
 describe("video session adapter capability detection", () => {
   test("requires HTML video playback support", () => {

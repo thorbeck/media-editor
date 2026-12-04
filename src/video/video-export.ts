@@ -17,10 +17,10 @@ import {
   getNaturalCropSize,
   type PhotoGeometry,
   type Size,
-} from "./photo-geometry";
-import { GpuRendererError, WebGlPhotoRenderer } from "./photo-renderer";
-import type { PhotoStyleSettings } from "./style-config";
-import type { ExportSource } from "./export-manager";
+} from "../photo/photo-geometry";
+import { GpuRendererError, WebGlPhotoRenderer } from "../photo/photo-renderer";
+import type { PhotoStyleSettings } from "../photo/style-config";
+import type { ExportSource } from "../core/export-manager";
 
 export class VideoExportError extends Error {}
 export class VideoExportCanceledError extends Error {}

@@ -73,6 +73,8 @@ npm run build
 npm run preview
 ```
 
+Sample media fixtures for manual checks are in `tests/fixtures/media`.
+
 ### GitHub Pages deployment
 
 This repository includes a GitHub Actions workflow at `.github/workflows/pages.yml`.

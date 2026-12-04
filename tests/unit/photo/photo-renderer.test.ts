@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { fitWithin, getSpatialFilterScale } from "./photo-renderer";
+import { fitWithin, getSpatialFilterScale } from "../../../src/photo/photo-renderer";
 import {
   createPhotoGeometry,
   getNaturalCropSize,
@@ -8,8 +8,8 @@ import {
   resolveCropRect,
   rotatePhotoGeometry,
   setCropAspect,
-} from "./photo-geometry";
-import { estimatePhotoTilt } from "./photo-auto-align";
+} from "../../../src/photo/photo-geometry";
+import { estimatePhotoTilt } from "../../../src/photo/photo-auto-align";
 
 function createFixturePixels(
   width: number,

@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { getPrecacheEntries } from "../vite.config";
+import { getPrecacheEntries } from "../../vite.config";
 
 const temporaryDirectories: string[] = [];
 

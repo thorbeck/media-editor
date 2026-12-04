@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { ExportManager, type ExportSource } from "./export-manager";
+import { ExportManager, type ExportSource } from "../../../src/core/export-manager";
 
 function createSource(name = "photo.jpg"): ExportSource {
   return {

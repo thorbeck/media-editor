@@ -7,7 +7,7 @@ import {
   PHOTO_STYLE_RANGES,
   type PhotoStyle,
   type PhotoStyleSettings,
-} from "./style-config";
+} from "../photo/style-config";
 
 export const PRESET_VERSION = 1;
 export const DEFAULT_PRESET_KEY = "photo-default";
