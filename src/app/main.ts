@@ -1438,11 +1438,6 @@ function showSession(session: {
 async function restoreSession(): Promise<void> {
   const id = parseSessionId(location.pathname);
   if (!id) {
-    try {
-      await cleanupAbandonedSessions(null);
-    } catch {
-      // Cleanup is best-effort and must not block an otherwise valid app shell.
-    }
     return;
   }
   try {
@@ -1450,11 +1445,6 @@ async function restoreSession(): Promise<void> {
     if (!session) {
       setStatus("This media session was discarded or is no longer stored.", true);
       history.replaceState(null, "", import.meta.env.BASE_URL);
-      try {
-        await cleanupAbandonedSessions(null);
-      } catch {
-        // Cleanup is best-effort.
-      }
       return;
     }
     try {

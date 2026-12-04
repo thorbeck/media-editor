@@ -93,6 +93,7 @@ describe("PWA build", () => {
 
     expect(source).toContain("requestUrl.pathname === `${BASE_PATH}share`");
     expect(source).toContain('formData.get("media")');
+    expect(source).toContain("for (const value of formData.values())");
     expect(source).toContain("await persistSharedMedia(media)");
     expect(source).toContain("303");
   });

@@ -5,6 +5,7 @@ import {
   drawPhotoGeometryToCanvas,
   getNaturalCropSize,
   getRotatedSourceSize,
+  getStraightenedCanvasSize,
   type PhotoGeometry,
 } from "./photo-geometry";
 
@@ -41,6 +42,7 @@ export async function renderPhotoToBlob(
   const decoded = await decodePhoto(blob);
   const sourceSize = { width: decoded.width, height: decoded.height };
   const rotated = getRotatedSourceSize(sourceSize, geometry.rotationTurns);
+  const straightened = getStraightenedCanvasSize(sourceSize, geometry);
   const naturalSize = getNaturalCropSize(sourceSize, geometry);
   const sourceCanvas = document.createElement("canvas");
   drawPhotoGeometryToCanvas(
@@ -48,7 +50,12 @@ export async function renderPhotoToBlob(
     sourceSize,
     geometry,
     sourceCanvas,
-    Math.max(rotated.width, rotated.height),
+    Math.max(
+      rotated.width,
+      rotated.height,
+      straightened.width,
+      straightened.height,
+    ),
   );
   if (
     sourceCanvas.width !== naturalSize.width ||

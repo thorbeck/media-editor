@@ -117,7 +117,15 @@ async function handleSharePost(request) {
     return new Response("The shared media could not be read.", { status: 400 });
   }
 
-  const media = formData.get("media");
+  let media = formData.get("media");
+  if (!(media instanceof File)) {
+    for (const value of formData.values()) {
+      if (value instanceof File) {
+        media = value;
+        break;
+      }
+    }
+  }
   if (!(media instanceof File)) {
     return new Response("No media file was shared.", { status: 400 });
   }
