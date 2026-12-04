@@ -95,4 +95,27 @@ describe("export manager", () => {
     expect(manager.getState().phase).toBe("idle");
     expect(manager.getState().preparedFile).toBeNull();
   });
+
+  test("cancels preparation", async () => {
+    let resolveBuild: ((file: File) => void) | undefined;
+    const manager = new ExportManager(
+      (_source, _signal, onProgress) =>
+        new Promise<File>((resolve) => {
+          resolveBuild = resolve;
+          onProgress(0.25, 1);
+        }),
+    );
+
+    manager.prepare(createSource());
+    await Promise.resolve();
+
+    expect(manager.getState().phase).toBe("preparing");
+    manager.cancel();
+    expect(manager.getState().phase).toBe("idle");
+    expect(manager.getState().preparedFile).toBeNull();
+
+    resolveBuild?.(
+      new File(["cancelled"], "old.mp4", { type: "video/mp4" }),
+    );
+  });
 });

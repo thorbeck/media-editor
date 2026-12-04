@@ -12,9 +12,14 @@ export interface ExportState {
   preparedFile: File | null;
   revision: number;
   errorMessage: string | null;
+  progress: number;
 }
 
-export type BuildExportFile = (source: ExportSource) => Promise<File>;
+export type BuildExportFile = (
+  source: ExportSource,
+  signal: AbortSignal,
+  onProgress: (progress: number, processedSeconds: number) => void,
+) => Promise<File>;
 
 function defaultBuildExportFile(source: ExportSource): Promise<File> {
   if (source.blob instanceof File && source.blob.name === source.name) {
@@ -34,10 +39,13 @@ export class ExportManager {
     preparedFile: null,
     revision: 0,
     errorMessage: null,
+    progress: 0,
   };
 
   private readonly buildExportFile: BuildExportFile;
   private preparationTimer: ReturnType<typeof setTimeout> | null = null;
+  private preparationController: AbortController | null = null;
+  private progressCallback: ((progress: number) => void) | null = null;
 
   constructor(buildExportFile: BuildExportFile = defaultBuildExportFile) {
     this.buildExportFile = buildExportFile;
@@ -52,12 +60,27 @@ export class ExportManager {
       clearTimeout(this.preparationTimer);
       this.preparationTimer = null;
     }
+    if (this.preparationController) {
+      this.preparationController.abort();
+      this.preparationController = null;
+    }
+    this.progressCallback = null;
     this.state = {
       phase: "idle",
       preparedFile: null,
       revision: this.state.revision + 1,
       errorMessage: null,
+      progress: 0,
     };
+    return this.state;
+  }
+
+  cancel(): ExportState {
+    if (this.preparationController) {
+      this.preparationController.abort();
+      this.preparationController = null;
+    }
+    this.invalidate();
     return this.state;
   }
 
@@ -65,8 +88,10 @@ export class ExportManager {
     source: ExportSource,
     delayMilliseconds = 250,
     onComplete?: (state: ExportState) => void,
+    onProgress?: (progress: number) => void,
   ): ExportState {
     this.invalidate();
+    this.progressCallback = onProgress ?? null;
     this.preparationTimer = setTimeout(() => {
       this.preparationTimer = null;
       void this.prepare(source).then((state) => onComplete?.(state));
@@ -81,10 +106,29 @@ export class ExportManager {
       preparedFile: null,
       revision,
       errorMessage: null,
+      progress: 0,
     };
 
+    const controller = new AbortController();
+    this.preparationController = controller;
     try {
-      const preparedFile = await this.buildExportFile(source);
+      const preparedFile = await this.buildExportFile(
+        source,
+        controller.signal,
+        (progress) => {
+          if (
+            this.state.revision === revision &&
+            this.state.phase === "preparing" &&
+            !controller.signal.aborted
+          ) {
+            this.state = {
+              ...this.state,
+              progress: Math.min(1, Math.max(0, progress)),
+            };
+            this.progressCallback?.(progress);
+          }
+        },
+      );
       if (this.state.revision !== revision) {
         return this.state;
       }
@@ -93,7 +137,11 @@ export class ExportManager {
         preparedFile,
         revision,
         errorMessage: null,
+        progress: 1,
       };
+      if (this.preparationController === controller) {
+        this.preparationController = null;
+      }
       return this.state;
     } catch (error) {
       if (this.state.revision !== revision) {
@@ -104,7 +152,11 @@ export class ExportManager {
         preparedFile: null,
         revision,
         errorMessage: error instanceof Error ? error.message : "Export failed.",
+        progress: 0,
       };
+      if (this.preparationController === controller) {
+        this.preparationController = null;
+      }
       return this.state;
     }
   }

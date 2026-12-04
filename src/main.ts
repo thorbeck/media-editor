@@ -35,6 +35,7 @@ import {
   detectVideoDynamicRangeWarning,
   VideoSessionAdapter,
 } from "./video-session-adapter";
+import { exportVideoToMp4 } from "./video-export";
 
 const input = document.querySelector<HTMLInputElement>("#media-input");
 const status = document.querySelector<HTMLElement>("#import-status");
@@ -42,6 +43,7 @@ const editor = document.querySelector<HTMLElement>("#editor-region");
 const discardButton = document.querySelector<HTMLButtonElement>("#discard-media");
 const shareButton = document.querySelector<HTMLButtonElement>("#share-media");
 const saveButton = document.querySelector<HTMLButtonElement>("#save-media");
+const cancelExportButton = document.querySelector<HTMLButtonElement>("#cancel-export");
 
 let activeSessionId: string | null = null;
 let activeObjectUrl: string | null = null;
@@ -98,6 +100,9 @@ function updateActionButtons(): void {
   }
   if (saveButton) {
     saveButton.disabled = !canSave;
+  }
+  if (cancelExportButton) {
+    cancelExportButton.hidden = exportState.phase !== "preparing";
   }
 }
 
@@ -940,7 +945,41 @@ async function setupVideoEditor(
   controls.append(compareButton, cropPanel, tunePanel);
   editor.replaceChildren(canvas, adapter.video, controls);
 
-  exportManager = new ExportManager();
+  exportManager = new ExportManager(async (exportSource, signal, onProgress) =>
+    exportVideoToMp4(
+      exportSource,
+      {
+        style: clonePhotoStyleSettings(activePhotoSettings),
+        geometry: clonePhotoGeometry(activePhotoGeometry),
+        onProgress,
+      },
+      signal,
+    ),
+  );
+
+  const scheduleVideoExport = (): void => {
+    exportManager.invalidate();
+    exportManager.schedule(
+      createExportSource(session),
+      250,
+      (state) => {
+        if (activeSessionId !== session.id) {
+          return;
+        }
+        updateActionButtons();
+        if (state.phase === "ready") {
+          setStatus("MP4 export is ready. Share or save the latest video.");
+        } else if (state.phase === "error") {
+          setStatus(state.errorMessage ?? "The video could not be exported.", true);
+        }
+      },
+        (progress) => {
+          setStatus(`Encoding MP4: ${Math.round(progress * 100)}%`);
+          updateActionButtons();
+        },
+    );
+    updateActionButtons();
+  };
   updateActionButtons();
 
   try {
@@ -1070,11 +1109,13 @@ async function setupVideoEditor(
     activePhotoSettings.strength = strengthInput.valueAsNumber;
     syncTuneControls();
     renderPreview();
+    scheduleVideoExport();
   });
   strengthReset.addEventListener("click", () => {
     activePhotoSettings.strength = activeSavedPhotoSettings.strength;
     syncTuneControls();
     renderPreview();
+    scheduleVideoExport();
   });
 
   for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
@@ -1107,11 +1148,13 @@ async function setupVideoEditor(
       activePhotoSettings.style[key] = input.valueAsNumber;
       syncTuneControls();
       renderPreview();
+      scheduleVideoExport();
     });
     reset.addEventListener("click", () => {
       activePhotoSettings.style[key] = activeSavedPhotoSettings.style[key];
       syncTuneControls();
       renderPreview();
+      scheduleVideoExport();
     });
   }
 
@@ -1131,6 +1174,7 @@ async function setupVideoEditor(
     activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
     syncTuneControls();
     renderPreview();
+    scheduleVideoExport();
   });
   savePreset.addEventListener("click", async () => {
     savePreset.disabled = true;
@@ -1264,6 +1308,7 @@ async function setupVideoEditor(
     );
     syncCropControls();
     renderPreview();
+    scheduleVideoExport();
   });
   straighteningInput.addEventListener("input", () => {
     activePhotoGeometry.straighteningDegrees = clampStraightening(
@@ -1271,36 +1316,43 @@ async function setupVideoEditor(
     );
     syncCropControls();
     renderPreview();
+    scheduleVideoExport();
   });
   zoomInput.addEventListener("input", () => {
     activePhotoGeometry.crop.scale = zoomInput.valueAsNumber;
     syncCropControls();
     renderPreview();
+    scheduleVideoExport();
   });
   rotateLeft.addEventListener("click", () => {
     activePhotoGeometry = rotatePhotoGeometry(activePhotoGeometry, false);
     syncCropControls();
     renderPreview();
+    scheduleVideoExport();
   });
   rotateRight.addEventListener("click", () => {
     activePhotoGeometry = rotatePhotoGeometry(activePhotoGeometry, true);
     syncCropControls();
     renderPreview();
+    scheduleVideoExport();
   });
   resetGeometry.addEventListener("click", () => {
     activePhotoGeometry = createPhotoGeometry();
     syncCropControls();
     renderPreview();
+    scheduleVideoExport();
   });
   cancelGeometry.addEventListener("click", () => {
     activePhotoGeometry = clonePhotoGeometry(cropEditSnapshot);
     syncCropControls();
     renderPreview();
     cropPanel.open = false;
+    scheduleVideoExport();
   });
   applyGeometry.addEventListener("click", () => {
     cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
     cropPanel.open = false;
+    scheduleVideoExport();
     setStatus("Video geometry applied.");
   });
 
@@ -1342,6 +1394,7 @@ async function setupVideoEditor(
   syncCropControls();
   syncTuneControls();
   renderPreview();
+  scheduleVideoExport();
   const dynamicRangeWarning = detectVideoDynamicRangeWarning(session.name, session.type);
   setStatus(dynamicRangeWarning ?? "Video preview uses SDR sRGB rendering.", false);
 }
@@ -1464,6 +1517,12 @@ discardButton?.addEventListener("click", async () => {
     discardButton.disabled = false;
     updateActionButtons();
   }
+});
+
+cancelExportButton?.addEventListener("click", () => {
+  exportManager.cancel();
+  updateActionButtons();
+  setStatus("Video export cancelled.");
 });
 
 shareButton?.addEventListener("click", async () => {
