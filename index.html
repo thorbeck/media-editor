@@ -22,9 +22,11 @@
         </div>
         <input id="media-input" type="file" accept="image/*,video/*" />
         <label class="import-button" for="media-input">Choose media</label>
+        <p id="import-status" role="status" aria-live="polite"></p>
+        <button id="discard-media" type="button" hidden>Discard media</button>
       </section>
 
-      <section class="editor-region" aria-label="Editor">
+      <section id="editor-region" class="editor-region" aria-label="Editor">
         <p>Editor placeholder</p>
       </section>
     </main>

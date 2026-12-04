@@ -37,6 +37,14 @@ describe("PWA build", () => {
       start_url: string;
       scope: string;
       display: string;
+      share_target: {
+        action: string;
+        method: string;
+        enctype: string;
+        params: {
+          files: { name: string; accept: string[] };
+        };
+      };
       icons: Array<{ sizes: string; purpose: string }>;
     };
 
@@ -44,6 +52,17 @@ describe("PWA build", () => {
     expect(manifest.start_url).toBe("/");
     expect(manifest.scope).toBe("/");
     expect(manifest.display).toBe("standalone");
+    expect(manifest.share_target).toEqual({
+      action: "/share",
+      method: "POST",
+      enctype: "multipart/form-data",
+      params: {
+        files: {
+          name: "media",
+          accept: ["image/*", "video/*"],
+        },
+      },
+    });
     expect(manifest.icons).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ sizes: "192x192" }),
@@ -51,5 +70,14 @@ describe("PWA build", () => {
         expect.objectContaining({ sizes: "512x512", purpose: "maskable" }),
       ]),
     );
+  });
+
+  test("handles only the in-scope share POST in the service worker", () => {
+    const source = readFileSync(join(process.cwd(), "public", "sw.js"), "utf8");
+
+    expect(source).toContain('requestUrl.pathname === "/share"');
+    expect(source).toContain('formData.get("media")');
+    expect(source).toContain("await persistSharedMedia(media)");
+    expect(source).toContain("303");
   });
 });

@@ -45,6 +45,98 @@ async function cacheFirstAsset(request) {
   return fetch(request);
 }
 
+function openMediaDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("pocket-media-editor", 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains("media-sessions")) {
+        request.result.createObjectStore("media-sessions", { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function persistSharedMedia(file) {
+  const database = await openMediaDatabase();
+  const id = crypto.randomUUID();
+  const record = {
+    id,
+    blob: file,
+    name: file.name,
+    type: file.type,
+    size: file.size,
+    lastModified: file.lastModified,
+    createdAt: Date.now(),
+  };
+
+  await new Promise((resolve, reject) => {
+    const transaction = database.transaction("media-sessions", "readwrite");
+    const store = transaction.objectStore("media-sessions");
+    const putRequest = store.put(record);
+    putRequest.onerror = () => reject(putRequest.error);
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error);
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction("media-sessions", "readwrite");
+      const store = transaction.objectStore("media-sessions");
+      const keysRequest = store.getAllKeys();
+      keysRequest.onerror = () => reject(keysRequest.error);
+      keysRequest.onsuccess = () => {
+        for (const key of keysRequest.result) {
+          if (key !== id) {
+            store.delete(key);
+          }
+        }
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } catch {
+    // The active import is already persisted; abandoned cleanup can run later.
+  }
+
+  database.close();
+  return id;
+}
+
+async function handleSharePost(request) {
+  let formData;
+  try {
+    formData = await request.formData();
+  } catch {
+    return new Response("The shared media could not be read.", { status: 400 });
+  }
+
+  const media = formData.get("media");
+  if (!(media instanceof File)) {
+    return new Response("No media file was shared.", { status: 400 });
+  }
+  if (media.size === 0) {
+    return new Response("The shared file is empty.", { status: 400 });
+  }
+  if (!/^image\/|^video\//.test(media.type)) {
+    return new Response("Only photo or video files are supported.", { status: 415 });
+  }
+
+  try {
+    const id = await persistSharedMedia(media);
+    return Response.redirect(new URL(`/session/${id}`, self.location.origin), 303);
+  } catch (error) {
+    const status =
+      error && (error.name === "QuotaExceededError" || error.code === 22) ? 507 : 500;
+    const message =
+      status === 507
+        ? "Device storage is full. Free some storage and try again."
+        : "The shared file could not be saved.";
+    return new Response(message, { status });
+  }
+}
+
 if (typeof self !== "undefined") {
   self.addEventListener("install", (event) => {
     event.waitUntil(precache().then(() => self.skipWaiting()));
@@ -56,11 +148,20 @@ if (typeof self !== "undefined") {
 
   self.addEventListener("fetch", (event) => {
     const request = event.request;
-    if (request.method !== "GET") {
+    const requestUrl = new URL(request.url);
+
+    if (
+      request.method === "POST" &&
+      requestUrl.origin === self.location.origin &&
+      requestUrl.pathname === "/share"
+    ) {
+      event.respondWith(handleSharePost(request));
       return;
     }
 
-    const requestUrl = new URL(request.url);
+    if (request.method !== "GET") {
+      return;
+    }
     if (requestUrl.origin !== self.location.origin) {
       return;
     }
