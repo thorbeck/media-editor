@@ -26,6 +26,7 @@ Make everyday mobile media look the way I like, with as little interaction as po
 - Prefer web standards, readable TypeScript, semantic HTML, CSS and small modules. No UI framework by default.
 - Accessibility: labelled controls, visible focus, keyboard support, adequate touch targets and understandable progress/errors.
 - Use dependencies only where they remove meaningful complexity. Do not introduce a large image/video framework by default.
+- Share behavior depends on browser/device capabilities. The app can open the system share sheet when file sharing is supported, but it cannot guarantee a specific receiving app or posting screen.
 
 ## Technical direction
 

@@ -106,6 +106,29 @@ label {
   color: #8f879a;
 }
 
+.action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.action-buttons button {
+  min-height: 44px;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--surface-border);
+  border-radius: 0.625rem;
+  color: #f7f4fa;
+  background: #2f2a3a;
+}
+
+.action-buttons button:disabled {
+  opacity: 0.55;
+}
+
+.action-buttons button:not(:disabled) {
+  cursor: pointer;
+}
+
 @media (min-width: 48rem) {
   .app-shell {
     width: min(56rem, calc(100% - 3rem));
