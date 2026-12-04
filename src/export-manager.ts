@@ -37,6 +37,7 @@ export class ExportManager {
   };
 
   private readonly buildExportFile: BuildExportFile;
+  private preparationTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(buildExportFile: BuildExportFile = defaultBuildExportFile) {
     this.buildExportFile = buildExportFile;
@@ -47,12 +48,29 @@ export class ExportManager {
   }
 
   invalidate(): ExportState {
+    if (this.preparationTimer !== null) {
+      clearTimeout(this.preparationTimer);
+      this.preparationTimer = null;
+    }
     this.state = {
       phase: "idle",
       preparedFile: null,
       revision: this.state.revision + 1,
       errorMessage: null,
     };
+    return this.state;
+  }
+
+  schedule(
+    source: ExportSource,
+    delayMilliseconds = 250,
+    onComplete?: (state: ExportState) => void,
+  ): ExportState {
+    this.invalidate();
+    this.preparationTimer = setTimeout(() => {
+      this.preparationTimer = null;
+      void this.prepare(source).then((state) => onComplete?.(state));
+    }, delayMilliseconds);
     return this.state;
   }
 

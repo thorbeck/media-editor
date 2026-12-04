@@ -6,6 +6,13 @@ import {
 } from "./media-session-store";
 import { importMediaFile, parseSessionId, storageErrorMessage } from "./media-import";
 import { ExportManager, type ExportSource } from "./export-manager";
+import { fitWithin, GpuRendererError, WebGlPhotoRenderer } from "./photo-renderer";
+import { decodePhoto, renderPhotoToBlob } from "./photo-export";
+import {
+  createDefaultStyleSettings,
+  DEFAULT_PHOTO_STRENGTH,
+  type PhotoStyleSettings,
+} from "./style-config";
 
 const input = document.querySelector<HTMLInputElement>("#media-input");
 const status = document.querySelector<HTMLElement>("#import-status");
@@ -17,7 +24,9 @@ const saveButton = document.querySelector<HTMLButtonElement>("#save-media");
 let activeSessionId: string | null = null;
 let activeObjectUrl: string | null = null;
 const temporaryDownloadUrls = new Set<string>();
-const exportManager = new ExportManager();
+let exportManager = new ExportManager();
+let activePhotoSettings = createDefaultStyleSettings();
+let activePhotoRenderer: WebGlPhotoRenderer | null = null;
 
 function setStatus(message: string, isError = false): void {
   if (!status) {
@@ -81,6 +90,53 @@ function createExportSource(session: {
   };
 }
 
+function createStyledPhotoFile(
+  source: ExportSource,
+  styledBlob: Blob,
+): File {
+  const name =
+    source.name.replace(/\.[^.]+$/, "") + ".jpg";
+  return new File([styledBlob], name, {
+    type: "image/jpeg",
+    lastModified: source.lastModified,
+  });
+}
+
+function installPhotoExport(source: {
+  blob: Blob;
+  name: string;
+  type: string;
+  lastModified?: number;
+}, sessionId: string): void {
+  exportManager = new ExportManager(async (exportSource) => {
+    const settings = {
+      style: { ...activePhotoSettings.style },
+      strength: activePhotoSettings.strength,
+    } satisfies PhotoStyleSettings;
+    const styledBlob = await renderPhotoToBlob(exportSource.blob, settings);
+    if (activeSessionId !== sessionId) {
+      throw new GpuRendererError("The media session changed.");
+    }
+    return createStyledPhotoFile(exportSource, styledBlob);
+  });
+  exportManager.schedule(
+    createExportSource(source),
+    250,
+    (state) => {
+      if (activeSessionId !== sessionId) {
+        return;
+      }
+      updateActionButtons();
+      if (state.phase === "ready") {
+        setStatus("Export is ready. Share or save the latest photo.");
+      } else if (state.phase === "error") {
+        setStatus(state.errorMessage ?? "The photo could not be exported.", true);
+      }
+    },
+  );
+  updateActionButtons();
+}
+
 async function prepareExportForSession(session: {
   id: string;
   blob: Blob;
@@ -137,6 +193,179 @@ function downloadPreparedFile(file: File): void {
   }, 0);
 }
 
+async function setupPhotoEditor(
+  session: {
+    id: string;
+    blob: Blob;
+    name: string;
+    type: string;
+    lastModified?: number;
+  },
+): Promise<void> {
+  if (!editor) {
+    return;
+  }
+  activePhotoSettings = createDefaultStyleSettings();
+  activePhotoRenderer?.dispose();
+  activePhotoRenderer = null;
+
+  const canvas = document.createElement("canvas");
+  canvas.className = "photo-preview";
+  canvas.setAttribute("aria-label", `Styled preview of ${session.name}`);
+
+  const controls = document.createElement("div");
+  controls.className = "preview-controls";
+
+  const strengthLabel = document.createElement("label");
+  strengthLabel.className = "strength-control";
+  strengthLabel.htmlFor = "photo-strength";
+  strengthLabel.textContent = "Strength";
+
+  const strengthInput = document.createElement("input");
+  strengthInput.id = "photo-strength";
+  strengthInput.type = "range";
+  strengthInput.min = "0";
+  strengthInput.max = "100";
+  strengthInput.step = "1";
+  strengthInput.value = String(DEFAULT_PHOTO_STRENGTH);
+  strengthInput.setAttribute("aria-label", "Style strength");
+
+  const strengthValue = document.createElement("output");
+  strengthValue.htmlFor = strengthInput.id;
+  strengthValue.textContent = `${DEFAULT_PHOTO_STRENGTH}%`;
+
+  const compareButton = document.createElement("button");
+  compareButton.type = "button";
+  compareButton.className = "compare-original";
+  compareButton.textContent = "Hold to see original";
+  compareButton.setAttribute("aria-pressed", "false");
+
+  strengthLabel.append(strengthInput, strengthValue);
+  controls.append(strengthLabel, compareButton);
+  editor.replaceChildren(canvas, controls);
+
+  try {
+    const decoded = await decodePhoto(session.blob);
+    if (activeSessionId !== session.id) {
+      return;
+    }
+    const renderer = new WebGlPhotoRenderer(canvas);
+    activePhotoRenderer = renderer;
+    const maximumTextureSize = renderer.getMaximumTextureSize();
+    const previewSize = fitWithin(
+      decoded.width,
+      decoded.height,
+      Math.min(1200, maximumTextureSize),
+    );
+    canvas.width = previewSize.width;
+    canvas.height = previewSize.height;
+    let previewSource: TexImageSource = decoded.image;
+    let previewSourceWidth = decoded.width;
+    let previewSourceHeight = decoded.height;
+    if (decoded.width > maximumTextureSize || decoded.height > maximumTextureSize) {
+      const sourceCanvas = document.createElement("canvas");
+      sourceCanvas.width = previewSize.width;
+      sourceCanvas.height = previewSize.height;
+      const context = sourceCanvas.getContext("2d");
+      if (!context) {
+        throw new GpuRendererError("The browser could not prepare the photo preview.");
+      }
+      context.drawImage(decoded.image, 0, 0, previewSize.width, previewSize.height);
+      previewSource = sourceCanvas;
+      previewSourceWidth = previewSize.width;
+      previewSourceHeight = previewSize.height;
+    }
+    renderer.setSource(previewSource, previewSourceWidth, previewSourceHeight);
+
+    let comparingOriginal = false;
+    const renderPreview = (): void => {
+      if (!renderer.render({
+        style: activePhotoSettings.style,
+        strength: activePhotoSettings.strength,
+        comparingOriginal,
+      })) {
+        setStatus("The photo preview could not be rendered.", true);
+      }
+    };
+
+    renderPreview();
+
+    strengthInput.addEventListener("input", () => {
+      activePhotoSettings.strength = strengthInput.valueAsNumber;
+      strengthValue.textContent = `${activePhotoSettings.strength}%`;
+      renderPreview();
+      const source = {
+        blob: session.blob,
+        name: session.name,
+        type: session.type,
+        lastModified: session.lastModified ?? Date.now(),
+      };
+      exportManager.schedule(
+        createExportSource(source),
+        250,
+        (state) => {
+          if (activeSessionId !== session.id) {
+            return;
+          }
+          updateActionButtons();
+          if (state.phase === "ready") {
+            setStatus("Export is ready. Share or save the latest photo.");
+          } else if (state.phase === "error") {
+            setStatus(state.errorMessage ?? "The photo could not be exported.", true);
+          }
+        },
+      );
+    });
+
+    const setComparison = (active: boolean): void => {
+      comparingOriginal = active;
+      compareButton.setAttribute("aria-pressed", String(active));
+      compareButton.classList.toggle("is-active", active);
+      renderPreview();
+    };
+
+    compareButton.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      compareButton.setPointerCapture(event.pointerId);
+      setComparison(true);
+    });
+    compareButton.addEventListener("pointerup", () => setComparison(false));
+    compareButton.addEventListener("pointercancel", () => setComparison(false));
+    compareButton.addEventListener("lostpointercapture", () => setComparison(false));
+
+    compareButton.addEventListener("keydown", (event) => {
+      if (event.key === " " || event.key === "Enter") {
+        event.preventDefault();
+        setComparison(true);
+      }
+    });
+    compareButton.addEventListener("keyup", (event) => {
+      if (event.key === " " || event.key === "Enter") {
+        event.preventDefault();
+        setComparison(false);
+      }
+    });
+    compareButton.addEventListener("blur", () => setComparison(false));
+
+    canvas.addEventListener("webglcontextlost", () => {
+      setStatus("Graphics context lost. Waiting for the browser to restore it.", true);
+    });
+    canvas.addEventListener("webglcontextrestored", () => {
+      setStatus("Graphics context restored.");
+      renderer.setSource(previewSource, previewSourceWidth, previewSourceHeight);
+      renderPreview();
+    });
+
+  } catch (error) {
+    if (activeSessionId === session.id) {
+      setStatus(
+        error instanceof Error ? error.message : "The photo preview could not start.",
+        true,
+      );
+    }
+  }
+}
+
 function showSession(session: {
   id: string;
   blob: Blob;
@@ -152,23 +381,26 @@ function showSession(session: {
   releaseActiveObjectUrl();
   activeObjectUrl = URL.createObjectURL(session.blob);
   editor.replaceChildren();
+  activePhotoRenderer?.dispose();
+  activePhotoRenderer = null;
 
-  const media =
-    session.type.startsWith("video/")
-      ? document.createElement("video")
-      : document.createElement("img");
-  media.setAttribute("src", activeObjectUrl);
-  media.setAttribute("alt", session.name);
-  if (media instanceof HTMLVideoElement) {
+  if (session.type.startsWith("image/")) {
+    installPhotoExport(session, session.id);
+    void setupPhotoEditor(session);
+  } else {
+    exportManager = new ExportManager();
+    const media = document.createElement("video");
+    media.setAttribute("src", activeObjectUrl);
+    media.setAttribute("alt", session.name);
     media.controls = true;
+    editor.append(media);
+    void prepareExportForSession(session);
   }
-  editor.append(media);
   if (discardButton) {
     discardButton.hidden = false;
   }
   updateActionButtons();
   history.replaceState(null, "", `/session/${session.id}`);
-  void prepareExportForSession(session);
 }
 
 async function restoreSession(): Promise<void> {

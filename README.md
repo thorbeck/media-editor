@@ -23,6 +23,7 @@ Make everyday mobile media look the way I like, with as little interaction as po
 - Non-destructive edits: retain the source until the session is discarded.
 - Fast preview at reduced resolution; export from the original at an appropriate resolution.
 - Preserve aspect ratio unless explicitly cropped. Avoid surprising automatic changes.
+- Photo imports use one documented default look. Neutral style settings preserve the source; strength blends the styled and original results.
 - Prefer web standards, readable TypeScript, semantic HTML, CSS and small modules. No UI framework by default.
 - Accessibility: labelled controls, visible focus, keyboard support, adequate touch targets and understandable progress/errors.
 - Use dependencies only where they remove meaningful complexity. Do not introduce a large image/video framework by default.

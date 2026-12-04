@@ -106,6 +106,73 @@ label {
   color: #8f879a;
 }
 
+.editor-region:has(.photo-preview) {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  color: inherit;
+}
+
+.photo-preview {
+  display: block;
+  width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+  border-radius: 0.75rem;
+  background: #111016;
+}
+
+.preview-controls {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.strength-control {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+  color: #f7f4fa;
+  font-weight: 700;
+}
+
+.strength-control input {
+  grid-column: 1 / -1;
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.strength-control output {
+  min-width: 3rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-original {
+  min-height: 44px;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--surface-border);
+  border-radius: 0.625rem;
+  color: #f7f4fa;
+  background: #2f2a3a;
+  touch-action: none;
+  user-select: none;
+}
+
+.compare-original.is-active {
+  border-color: var(--accent);
+  background: #504066;
+}
+
+.compare-original:focus-visible,
+.strength-control input:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+
 .action-buttons {
   display: flex;
   flex-wrap: wrap;

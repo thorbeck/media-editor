@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { ExportManager, type ExportSource } from "./export-manager";
 
 function createSource(name = "photo.jpg"): ExportSource {
@@ -11,6 +11,10 @@ function createSource(name = "photo.jpg"): ExportSource {
 }
 
 describe("export manager", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   test("prepares a file and reaches ready state", async () => {
     const manager = new ExportManager();
 
@@ -63,5 +67,32 @@ describe("export manager", () => {
     expect(manager.startShare()).toBe(true);
     manager.finishShare();
     expect(manager.getState().phase).toBe("ready");
+  });
+
+  test("debounces prepare and ignores stale scheduled work", async () => {
+    vi.useFakeTimers();
+    const resolver: { current?: (file: File) => void } = {};
+    const manager = new ExportManager(
+      () =>
+        new Promise<File>((resolve) => {
+          resolver.current = resolve;
+        }),
+    );
+
+    manager.schedule(createSource("first.jpg"), 250);
+    await vi.advanceTimersByTimeAsync(249);
+    expect(resolver.current).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(resolver.current).toBeDefined();
+
+    manager.invalidate();
+    resolver.current?.(
+      new File(["old"], "first.jpg", { type: "image/jpeg", lastModified: 2 }),
+    );
+    await vi.runAllTimersAsync();
+
+    expect(manager.getState().phase).toBe("idle");
+    expect(manager.getState().preparedFile).toBeNull();
   });
 });
