@@ -31,6 +31,10 @@ import {
   isAutoAlignEnabled,
   setAutoAlignEnabled,
 } from "./photo-auto-align";
+import {
+  detectVideoDynamicRangeWarning,
+  VideoSessionAdapter,
+} from "./video-session-adapter";
 
 const input = document.querySelector<HTMLInputElement>("#media-input");
 const status = document.querySelector<HTMLElement>("#import-status");
@@ -46,6 +50,7 @@ let exportManager = new ExportManager();
 let activePhotoSettings = createDefaultStyleSettings();
 let activeSavedPhotoSettings = createDefaultStyleSettings();
 let activePhotoRenderer: WebGlPhotoRenderer | null = null;
+let activeVideoAdapter: VideoSessionAdapter | null = null;
 let presetLoaded = false;
 const presetLoadPromise = readDefaultPreset();
 let activePhotoGeometry = createPhotoGeometry();
@@ -164,31 +169,6 @@ function installPhotoExport(source: {
     },
   );
   updateActionButtons();
-}
-
-async function prepareExportForSession(session: {
-  id: string;
-  blob: Blob;
-  name: string;
-  type: string;
-  lastModified?: number;
-}): Promise<void> {
-  const sessionId = session.id;
-  setStatus("Preparing export...");
-  updateActionButtons();
-  await exportManager.prepare(createExportSource(session));
-  if (activeSessionId !== sessionId) {
-    return;
-  }
-  const exportState = exportManager.getState();
-  updateActionButtons();
-  if (exportState.phase === "ready" && exportState.preparedFile) {
-    setStatus("Export is ready. Share or save the latest file.");
-    return;
-  }
-  if (exportState.phase === "error") {
-    setStatus(exportState.errorMessage ?? "The export could not be prepared.", true);
-  }
 }
 
 function canSharePreparedFile(file: File): boolean {
@@ -895,6 +875,477 @@ async function setupPhotoEditor(
   }
 }
 
+async function setupVideoEditor(
+  session: {
+    id: string;
+    blob: Blob;
+    name: string;
+    type: string;
+    lastModified?: number;
+  },
+): Promise<void> {
+  if (!editor) {
+    return;
+  }
+  const presetLoad = await presetLoadPromise;
+  if (activeSessionId !== session.id) {
+    return;
+  }
+  if (!presetLoaded) {
+    activeSavedPhotoSettings = clonePhotoStyleSettings(presetLoad.settings);
+    presetLoaded = true;
+  }
+  activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
+  activePhotoGeometry = createPhotoGeometry();
+  cropEditSnapshot = createPhotoGeometry();
+
+  const canvas = document.createElement("canvas");
+  canvas.className = "photo-preview";
+  canvas.setAttribute("aria-label", `Styled preview of ${session.name}`);
+
+  let adapter: VideoSessionAdapter;
+  try {
+    adapter = new VideoSessionAdapter(session.blob, session.name);
+  } catch (error) {
+    setStatus(error instanceof Error ? error.message : "Video playback is unavailable.", true);
+    return;
+  }
+  activeVideoAdapter = adapter;
+  adapter.video.className = "video-playback";
+  adapter.video.setAttribute("aria-label", `Local playback of ${session.name}`);
+
+  const controls = document.createElement("div");
+  controls.className = "preview-controls";
+  const compareButton = document.createElement("button");
+  compareButton.type = "button";
+  compareButton.className = "compare-original";
+  compareButton.textContent = "Hold to see original";
+  compareButton.setAttribute("aria-pressed", "false");
+
+  const tunePanel = document.createElement("details");
+  tunePanel.className = "tune-panel";
+  const tuneSummary = document.createElement("summary");
+  tuneSummary.textContent = "Tune";
+  const tuneControls = document.createElement("div");
+  tuneControls.className = "tune-controls";
+  tunePanel.append(tuneSummary, tuneControls);
+
+  const cropPanel = document.createElement("details");
+  cropPanel.className = "crop-panel";
+  const cropSummary = document.createElement("summary");
+  cropSummary.textContent = "Crop";
+  const cropControls = document.createElement("div");
+  cropControls.className = "crop-controls";
+  cropPanel.append(cropSummary, cropControls);
+  controls.append(compareButton, cropPanel, tunePanel);
+  editor.replaceChildren(canvas, adapter.video, controls);
+
+  exportManager = new ExportManager();
+  updateActionButtons();
+
+  try {
+    await adapter.waitForReady();
+    if (activeSessionId !== session.id) {
+      adapter.dispose();
+      return;
+    }
+  } catch (error) {
+    if (activeSessionId === session.id) {
+      setStatus(error instanceof Error ? error.message : "The video could not be decoded.", true);
+    }
+    adapter.dispose();
+    activeVideoAdapter = null;
+    return;
+  }
+
+  const renderer = new WebGlPhotoRenderer(canvas);
+  activePhotoRenderer = renderer;
+  let geometryCanvas = document.createElement("canvas");
+  let comparingOriginal = false;
+
+  const renderPreview = (): void => {
+    try {
+      if (adapter.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        return;
+      }
+      const maximumTextureSize = renderer.getMaximumTextureSize();
+      drawPhotoGeometryToCanvas(
+        adapter.video,
+        { width: adapter.video.videoWidth, height: adapter.video.videoHeight },
+        activePhotoGeometry,
+        geometryCanvas,
+        Math.min(1200, maximumTextureSize),
+      );
+      canvas.width = geometryCanvas.width;
+      canvas.height = geometryCanvas.height;
+      renderer.setSource(geometryCanvas, geometryCanvas.width, geometryCanvas.height);
+      if (!renderer.render({
+        style: activePhotoSettings.style,
+        strength: activePhotoSettings.strength,
+        comparingOriginal,
+      })) {
+        setStatus("The video preview could not be rendered.", true);
+      }
+    } catch (error) {
+      setStatus(
+        error instanceof Error ? error.message : "The video frame could not be rendered.",
+        true,
+      );
+    }
+  };
+
+  const parameterLabels: Readonly<Record<keyof PhotoStyle, string>> = {
+    exposure: "Exposure",
+    contrast: "Contrast",
+    saturation: "Saturation",
+    vibrance: "Vibrance",
+    warmth: "Warmth",
+    shadows: "Shadows",
+    highlights: "Highlights",
+    localContrast: "Local contrast",
+  };
+  const styleInputs = new Map<
+    keyof PhotoStyle,
+    { input: HTMLInputElement; output: HTMLOutputElement }
+  >();
+
+  const formatParameterValue = (key: keyof PhotoStyle, value: number): string => {
+    if (key === "localContrast") {
+      return value.toFixed(2);
+    }
+    return value > 0 ? `+${value.toFixed(2)}` : value.toFixed(2);
+  };
+
+  const settingsMatchSaved = (): boolean =>
+    JSON.stringify(activePhotoSettings) === JSON.stringify(activeSavedPhotoSettings);
+
+  const presetStatus = document.createElement("p");
+  presetStatus.className = "preset-status";
+  presetStatus.setAttribute("aria-live", "polite");
+  const updatePresetStatus = (): void => {
+    presetStatus.textContent = settingsMatchSaved()
+      ? "Using saved default"
+      : "Unsaved session adjustments";
+  };
+  const strengthRow = document.createElement("label");
+  strengthRow.className = "tune-row";
+  strengthRow.htmlFor = "video-strength";
+  strengthRow.append(document.createTextNode("Strength"));
+  const strengthInput = document.createElement("input");
+  strengthInput.id = "video-strength";
+  strengthInput.type = "range";
+  strengthInput.min = "0";
+  strengthInput.max = "100";
+  strengthInput.step = "1";
+  strengthInput.setAttribute("aria-label", "Style strength");
+  const strengthOutput = document.createElement("output");
+  strengthOutput.htmlFor = strengthInput.id;
+  const strengthReset = document.createElement("button");
+  strengthReset.type = "button";
+  strengthReset.className = "tune-reset";
+  strengthReset.textContent = "Reset";
+  strengthRow.append(strengthInput, strengthOutput);
+  const strengthActions = document.createElement("div");
+  strengthActions.className = "tune-row-actions";
+  strengthActions.append(strengthReset);
+  tuneControls.append(strengthRow, strengthActions);
+
+  const syncTuneControls = (): void => {
+    strengthInput.value = String(activePhotoSettings.strength);
+    strengthOutput.textContent = `${activePhotoSettings.strength}%`;
+    for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
+      const control = styleInputs.get(key);
+      if (control) {
+        control.input.value = String(activePhotoSettings.style[key]);
+        control.output.textContent = formatParameterValue(
+          key,
+          activePhotoSettings.style[key],
+        );
+      }
+    }
+    updatePresetStatus();
+  };
+
+  strengthInput.addEventListener("input", () => {
+    activePhotoSettings.strength = strengthInput.valueAsNumber;
+    syncTuneControls();
+    renderPreview();
+  });
+  strengthReset.addEventListener("click", () => {
+    activePhotoSettings.strength = activeSavedPhotoSettings.strength;
+    syncTuneControls();
+    renderPreview();
+  });
+
+  for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
+    const [minimum, maximum] = PHOTO_STYLE_RANGES[key];
+    const row = document.createElement("label");
+    row.className = "tune-row";
+    row.htmlFor = `video-${key}`;
+    row.append(document.createTextNode(parameterLabels[key]));
+    const input = document.createElement("input");
+    input.id = `video-${key}`;
+    input.type = "range";
+    input.min = String(minimum);
+    input.max = String(maximum);
+    input.step = "0.01";
+    input.setAttribute("aria-label", parameterLabels[key]);
+    const output = document.createElement("output");
+    output.htmlFor = input.id;
+    row.append(input, output);
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "tune-reset";
+    reset.textContent = "Reset";
+    reset.setAttribute("aria-label", `Reset ${parameterLabels[key].toLowerCase()}`);
+    const actions = document.createElement("div");
+    actions.className = "tune-row-actions";
+    actions.append(reset);
+    tuneControls.append(row, actions);
+    styleInputs.set(key, { input, output });
+    input.addEventListener("input", () => {
+      activePhotoSettings.style[key] = input.valueAsNumber;
+      syncTuneControls();
+      renderPreview();
+    });
+    reset.addEventListener("click", () => {
+      activePhotoSettings.style[key] = activeSavedPhotoSettings.style[key];
+      syncTuneControls();
+      renderPreview();
+    });
+  }
+
+  const presetActions = document.createElement("div");
+  presetActions.className = "preset-actions";
+  const resetAll = document.createElement("button");
+  resetAll.type = "button";
+  resetAll.textContent = "Reset all";
+  const savePreset = document.createElement("button");
+  savePreset.type = "button";
+  savePreset.className = "save-default";
+  savePreset.textContent = "Save as default";
+  presetActions.append(resetAll, savePreset);
+  tuneControls.append(presetActions, presetStatus);
+
+  resetAll.addEventListener("click", () => {
+    activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
+    syncTuneControls();
+    renderPreview();
+  });
+  savePreset.addEventListener("click", async () => {
+    savePreset.disabled = true;
+    try {
+      const settingsToSave = clonePhotoStyleSettings(activePhotoSettings);
+      await writeDefaultPreset(settingsToSave);
+      activeSavedPhotoSettings = clonePhotoStyleSettings(settingsToSave);
+      syncTuneControls();
+      setStatus("Current adjustments saved as the default.");
+    } catch {
+      setStatus("The default preset could not be saved.", true);
+    } finally {
+      savePreset.disabled = false;
+    }
+  });
+
+  const aspectSelect = document.createElement("select");
+  aspectSelect.id = "video-crop-aspect";
+  aspectSelect.setAttribute("aria-label", "Crop aspect ratio");
+  for (const aspect of ["original", "free", "1:1", "4:5", "9:16", "16:9"] as CropAspect[]) {
+    const option = document.createElement("option");
+    option.value = aspect;
+    option.textContent = CROP_ASPECT_LABELS[aspect];
+    aspectSelect.append(option);
+  }
+  const straighteningInput = document.createElement("input");
+  straighteningInput.type = "range";
+  straighteningInput.min = "-45";
+  straighteningInput.max = "45";
+  straighteningInput.step = "0.1";
+  straighteningInput.setAttribute("aria-label", "Fine straightening degrees");
+  const straighteningOutput = document.createElement("output");
+  const zoomInput = document.createElement("input");
+  zoomInput.type = "range";
+  zoomInput.min = "0.1";
+  zoomInput.max = "1";
+  zoomInput.step = "0.01";
+  zoomInput.setAttribute("aria-label", "Crop zoom");
+  const zoomOutput = document.createElement("output");
+
+  const rotationRow = document.createElement("div");
+  rotationRow.className = "crop-action-row";
+  const rotateLeft = document.createElement("button");
+  rotateLeft.type = "button";
+  rotateLeft.textContent = "Rotate left";
+  const rotateRight = document.createElement("button");
+  rotateRight.type = "button";
+  rotateRight.textContent = "Rotate right";
+  rotationRow.append(rotateLeft, rotateRight);
+
+  const positionRow = document.createElement("div");
+  positionRow.className = "crop-action-row";
+  for (const [label, deltaX, deltaY] of [
+    ["Left", -0.05, 0],
+    ["Right", 0.05, 0],
+    ["Up", 0, -0.05],
+    ["Down", 0, 0.05],
+  ] as const) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("click", () => {
+      activePhotoGeometry.crop = {
+        ...activePhotoGeometry.crop,
+        x: activePhotoGeometry.crop.x + deltaX,
+        y: activePhotoGeometry.crop.y + deltaY,
+      };
+      syncCropControls();
+      renderPreview();
+    });
+    positionRow.append(button);
+  }
+
+  const cropActions = document.createElement("div");
+  cropActions.className = "crop-action-row";
+  const resetGeometry = document.createElement("button");
+  resetGeometry.type = "button";
+  resetGeometry.textContent = "Reset";
+  const cancelGeometry = document.createElement("button");
+  cancelGeometry.type = "button";
+  cancelGeometry.textContent = "Cancel";
+  const applyGeometry = document.createElement("button");
+  applyGeometry.type = "button";
+  applyGeometry.className = "crop-apply";
+  applyGeometry.textContent = "Apply";
+  cropActions.append(resetGeometry, cancelGeometry, applyGeometry);
+
+  const cropGrid = document.createElement("div");
+  cropGrid.className = "crop-grid";
+  const aspectLabel = document.createElement("label");
+  aspectLabel.htmlFor = aspectSelect.id;
+  aspectLabel.textContent = "Aspect";
+  const straightLabel = document.createElement("label");
+  straightLabel.htmlFor = straighteningInput.id = "video-straightening";
+  straightLabel.textContent = "Straighten";
+  const zoomLabel = document.createElement("label");
+  zoomLabel.htmlFor = zoomInput.id = "video-crop-zoom";
+  zoomLabel.textContent = "Zoom";
+  straightLabel.append(straighteningInput, straighteningOutput);
+  zoomLabel.append(zoomInput, zoomOutput);
+  cropGrid.append(
+    aspectLabel,
+    aspectSelect,
+    straightLabel,
+    zoomLabel,
+    rotationRow,
+    positionRow,
+    cropActions,
+  );
+  cropControls.append(cropGrid);
+
+  const syncCropControls = (): void => {
+    aspectSelect.value = activePhotoGeometry.aspect;
+    straighteningInput.value = String(activePhotoGeometry.straighteningDegrees);
+    straighteningOutput.textContent =
+      `${activePhotoGeometry.straighteningDegrees.toFixed(1)}°`;
+    zoomInput.value = String(activePhotoGeometry.crop.scale);
+    zoomOutput.textContent = `${Math.round(activePhotoGeometry.crop.scale * 100)}%`;
+  };
+
+  cropPanel.addEventListener("toggle", () => {
+    if (cropPanel.open) {
+      cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
+      syncCropControls();
+    }
+  });
+  aspectSelect.addEventListener("change", () => {
+    activePhotoGeometry = setCropAspect(
+      activePhotoGeometry,
+      aspectSelect.value as CropAspect,
+    );
+    syncCropControls();
+    renderPreview();
+  });
+  straighteningInput.addEventListener("input", () => {
+    activePhotoGeometry.straighteningDegrees = clampStraightening(
+      straighteningInput.valueAsNumber,
+    );
+    syncCropControls();
+    renderPreview();
+  });
+  zoomInput.addEventListener("input", () => {
+    activePhotoGeometry.crop.scale = zoomInput.valueAsNumber;
+    syncCropControls();
+    renderPreview();
+  });
+  rotateLeft.addEventListener("click", () => {
+    activePhotoGeometry = rotatePhotoGeometry(activePhotoGeometry, false);
+    syncCropControls();
+    renderPreview();
+  });
+  rotateRight.addEventListener("click", () => {
+    activePhotoGeometry = rotatePhotoGeometry(activePhotoGeometry, true);
+    syncCropControls();
+    renderPreview();
+  });
+  resetGeometry.addEventListener("click", () => {
+    activePhotoGeometry = createPhotoGeometry();
+    syncCropControls();
+    renderPreview();
+  });
+  cancelGeometry.addEventListener("click", () => {
+    activePhotoGeometry = clonePhotoGeometry(cropEditSnapshot);
+    syncCropControls();
+    renderPreview();
+    cropPanel.open = false;
+  });
+  applyGeometry.addEventListener("click", () => {
+    cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
+    cropPanel.open = false;
+    setStatus("Video geometry applied.");
+  });
+
+  const setComparison = (active: boolean): void => {
+    comparingOriginal = active;
+    compareButton.setAttribute("aria-pressed", String(active));
+    compareButton.classList.toggle("is-active", active);
+    renderPreview();
+  };
+  compareButton.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    compareButton.setPointerCapture(event.pointerId);
+    setComparison(true);
+  });
+  compareButton.addEventListener("pointerup", () => setComparison(false));
+  compareButton.addEventListener("pointercancel", () => setComparison(false));
+  compareButton.addEventListener("lostpointercapture", () => setComparison(false));
+
+  adapter.video.addEventListener("play", () => {
+    adapter.startFrameRendering(renderPreview);
+  });
+  adapter.video.addEventListener("pause", () => {
+    adapter.stopFrameRendering();
+  });
+  adapter.video.addEventListener("seeked", () => {
+    renderPreview();
+  });
+  adapter.video.addEventListener("error", () => {
+    setStatus("The video could not be decoded during playback.", true);
+  });
+  canvas.addEventListener("webglcontextlost", () => {
+    setStatus("Graphics context lost. Waiting for the browser to restore it.", true);
+  });
+  canvas.addEventListener("webglcontextrestored", () => {
+    setStatus("Graphics context restored.");
+    renderPreview();
+  });
+
+  syncCropControls();
+  syncTuneControls();
+  renderPreview();
+  const dynamicRangeWarning = detectVideoDynamicRangeWarning(session.name, session.type);
+  setStatus(dynamicRangeWarning ?? "Video preview uses SDR sRGB rendering.", false);
+}
+
 function showSession(session: {
   id: string;
   blob: Blob;
@@ -908,22 +1359,21 @@ function showSession(session: {
   activeSessionId = session.id;
   invalidatePreparedExport();
   releaseActiveObjectUrl();
-  activeObjectUrl = URL.createObjectURL(session.blob);
+  if (session.type.startsWith("image/")) {
+    activeObjectUrl = URL.createObjectURL(session.blob);
+  }
   editor.replaceChildren();
   activePhotoRenderer?.dispose();
   activePhotoRenderer = null;
+  activeVideoAdapter?.dispose();
+  activeVideoAdapter = null;
 
   if (session.type.startsWith("image/")) {
     installPhotoExport(session, session.id);
     void setupPhotoEditor(session);
   } else {
     exportManager = new ExportManager();
-    const media = document.createElement("video");
-    media.setAttribute("src", activeObjectUrl);
-    media.setAttribute("alt", session.name);
-    media.controls = true;
-    editor.append(media);
-    void prepareExportForSession(session);
+    void setupVideoEditor(session);
   }
   if (discardButton) {
     discardButton.hidden = false;
@@ -991,6 +1441,10 @@ discardButton?.addEventListener("click", async () => {
   discardButton.disabled = true;
   try {
     await discardSession(id);
+    activeVideoAdapter?.dispose();
+    activeVideoAdapter = null;
+    activePhotoRenderer?.dispose();
+    activePhotoRenderer = null;
     releaseActiveObjectUrl();
     releaseTemporaryDownloadUrls();
     invalidatePreparedExport();
@@ -1056,6 +1510,10 @@ saveButton?.addEventListener("click", () => {
 });
 
 window.addEventListener("beforeunload", () => {
+  activeVideoAdapter?.dispose();
+  activeVideoAdapter = null;
+  activePhotoRenderer?.dispose();
+  activePhotoRenderer = null;
   releaseActiveObjectUrl();
   releaseTemporaryDownloadUrls();
 });
