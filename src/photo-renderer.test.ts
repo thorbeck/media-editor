@@ -9,6 +9,21 @@ import {
   rotatePhotoGeometry,
   setCropAspect,
 } from "./photo-geometry";
+import { estimatePhotoTilt } from "./photo-auto-align";
+
+function createFixturePixels(
+  width: number,
+  height: number,
+  draw: (pixels: Uint8ClampedArray, x: number, y: number) => void,
+): Uint8ClampedArray {
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      draw(pixels, x, y);
+    }
+  }
+  return pixels;
+}
 
 describe("photo renderer sizing", () => {
   test("fits previews without upscaling", () => {
@@ -86,5 +101,99 @@ describe("photo geometry", () => {
     });
     expect(crop.x + crop.width).toBeLessThanOrEqual(canvas.width);
     expect(crop.y + crop.height).toBeLessThanOrEqual(canvas.height);
+  });
+});
+
+describe("photo automatic alignment", () => {
+  test("straightens a consistent 3-degree horizontal horizon fixture", () => {
+    const width = 320;
+    const height = 240;
+    const pixels = createFixturePixels(width, height, (result, x, y) => {
+      const slope = 3 * Math.PI / 180;
+      const lineY = Math.round(height / 2 + (x - width / 2) * Math.tan(slope));
+      const isLine = Math.abs(y - lineY) <= 2;
+      const value = isLine ? 220 : 35;
+      const index = (y * width + x) * 4;
+      result[index] = value;
+      result[index + 1] = value;
+      result[index + 2] = value;
+      result[index + 3] = 255;
+    });
+
+    const result = estimatePhotoTilt(pixels, width, height);
+    expect(result.applied).toBe(true);
+    expect(Math.abs(result.angle)).toBeGreaterThanOrEqual(0.35);
+    expect(Math.abs(result.angle)).toBeLessThanOrEqual(5);
+  });
+
+  test("rejects low-detail and intentionally diagonal fixtures", () => {
+    const width = 320;
+    const height = 240;
+    const blank = createFixturePixels(width, height, (pixels, x, y) => {
+      const index = (y * width + x) * 4;
+      const value = 128;
+      pixels[index] = value;
+      pixels[index + 1] = value;
+      pixels[index + 2] = value;
+      pixels[index + 3] = 255;
+    });
+    expect(estimatePhotoTilt(blank, width, height).applied).toBe(false);
+
+    const diagonal = createFixturePixels(width, height, (pixels, x, y) => {
+      const lineX = Math.round(width / 2 + (y - height / 2) * 0.36);
+      const isLine = Math.abs(x - lineX) <= 2;
+      const value = isLine ? 220 : 35;
+      const index = (y * width + x) * 4;
+      pixels[index] = value;
+      pixels[index + 1] = value;
+      pixels[index + 2] = value;
+      pixels[index + 3] = 255;
+    });
+    expect(estimatePhotoTilt(diagonal, width, height).applied).toBe(false);
+  });
+
+  test("rejects conflicting horizontal and vertical evidence", () => {
+    const width = 320;
+    const height = 240;
+    const pixels = createFixturePixels(width, height, (result, x, y) => {
+      const horizontalY = Math.round(
+        height / 2 + (x - width / 2) * Math.tan(3 * Math.PI / 180),
+      );
+      const verticalX = Math.round(
+        width / 2 - (y - height / 2) * Math.tan(3 * Math.PI / 180),
+      );
+      const isLine =
+        Math.abs(y - horizontalY) <= 2 ||
+        Math.abs(x - verticalX) <= 2;
+      const value = isLine ? 220 : 35;
+      const index = (y * width + x) * 4;
+      result[index] = value;
+      result[index + 1] = value;
+      result[index + 2] = value;
+      result[index + 3] = 255;
+    });
+
+    const result = estimatePhotoTilt(pixels, width, height);
+    expect(result.applied).toBe(false);
+  });
+
+  test("never returns a correction above 5 degrees", () => {
+    const width = 320;
+    const height = 240;
+    const pixels = createFixturePixels(width, height, (result, x, y) => {
+      const lineY = Math.round(
+        height / 2 + (x - width / 2) * Math.tan(12 * Math.PI / 180),
+      );
+      const isLine = Math.abs(y - lineY) <= 2;
+      const value = isLine ? 220 : 35;
+      const index = (y * width + x) * 4;
+      result[index] = value;
+      result[index + 1] = value;
+      result[index + 2] = value;
+      result[index + 3] = 255;
+    });
+
+    const result = estimatePhotoTilt(pixels, width, height);
+    expect(result.applied).toBe(false);
   });
 });

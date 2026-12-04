@@ -317,6 +317,21 @@ label {
   outline-offset: 3px;
 }
 
+.auto-align-setting {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 0.625rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auto-align-setting input {
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: var(--accent);
+}
+
 .action-buttons {
   display: flex;
   flex-wrap: wrap;

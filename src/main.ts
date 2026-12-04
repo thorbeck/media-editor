@@ -26,6 +26,11 @@ import {
   setCropAspect,
   type CropAspect,
 } from "./photo-geometry";
+import {
+  analyzeOrientedPhotoTilt,
+  isAutoAlignEnabled,
+  setAutoAlignEnabled,
+} from "./photo-auto-align";
 
 const input = document.querySelector<HTMLInputElement>("#media-input");
 const status = document.querySelector<HTMLElement>("#import-status");
@@ -45,6 +50,8 @@ let presetLoaded = false;
 const presetLoadPromise = readDefaultPreset();
 let activePhotoGeometry = createPhotoGeometry();
 let cropEditSnapshot = createPhotoGeometry();
+let autoAlignUndoGeometry = createPhotoGeometry();
+let autoAlignApplied = false;
 
 function setStatus(message: string, isError = false): void {
   if (!status) {
@@ -238,6 +245,8 @@ async function setupPhotoEditor(
   activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
   activePhotoGeometry = createPhotoGeometry();
   cropEditSnapshot = createPhotoGeometry();
+  autoAlignUndoGeometry = createPhotoGeometry();
+  autoAlignApplied = false;
   if (presetLoad.warning) {
     setStatus(presetLoad.warning, true);
   }
@@ -280,6 +289,21 @@ async function setupPhotoEditor(
     const decoded = await decodePhoto(session.blob);
     if (activeSessionId !== session.id) {
       return;
+    }
+    if (isAutoAlignEnabled()) {
+      const tilt = await analyzeOrientedPhotoTilt(decoded.image);
+      if (activeSessionId !== session.id) {
+        return;
+      }
+      if (tilt.applied) {
+        autoAlignUndoGeometry = clonePhotoGeometry(activePhotoGeometry);
+        activePhotoGeometry.straighteningDegrees = tilt.angle;
+        cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
+        autoAlignApplied = true;
+        setStatus(
+          `Auto align applied (${tilt.angle.toFixed(1)}°, ${(tilt.confidence * 100).toFixed(0)}% confidence).`,
+        );
+      }
     }
     const renderer = new WebGlPhotoRenderer(canvas);
     activePhotoRenderer = renderer;
@@ -586,6 +610,13 @@ async function setupPhotoEditor(
     const resetGeometry = document.createElement("button");
     resetGeometry.type = "button";
     resetGeometry.textContent = "Reset";
+    const autoAlign = document.createElement("button");
+    autoAlign.type = "button";
+    autoAlign.textContent = "Auto align";
+    const undoAutoAlign = document.createElement("button");
+    undoAutoAlign.type = "button";
+    undoAutoAlign.textContent = "Undo auto align";
+    undoAutoAlign.disabled = true;
     const cancelGeometry = document.createElement("button");
     cancelGeometry.type = "button";
     cancelGeometry.textContent = "Cancel";
@@ -593,7 +624,13 @@ async function setupPhotoEditor(
     applyGeometry.type = "button";
     applyGeometry.className = "crop-apply";
     applyGeometry.textContent = "Apply";
-    cropActions.append(resetGeometry, cancelGeometry, applyGeometry);
+    cropActions.append(
+      resetGeometry,
+      autoAlign,
+      undoAutoAlign,
+      cancelGeometry,
+      applyGeometry,
+    );
 
     const cropGrid = document.createElement("div");
     cropGrid.className = "crop-grid";
@@ -606,6 +643,19 @@ async function setupPhotoEditor(
     const zoomLabel = document.createElement("label");
     zoomLabel.htmlFor = zoomInput.id = "photo-crop-zoom";
     zoomLabel.textContent = "Zoom";
+    const autoAlignSetting = document.createElement("label");
+    autoAlignSetting.className = "auto-align-setting";
+    const autoAlignSettingInput = document.createElement("input");
+    autoAlignSettingInput.type = "checkbox";
+    autoAlignSettingInput.checked = isAutoAlignEnabled();
+    autoAlignSettingInput.setAttribute(
+      "aria-label",
+      "Enable automatic photo alignment",
+    );
+    autoAlignSetting.append(
+      autoAlignSettingInput,
+      document.createTextNode(" Auto align on photo import"),
+    );
     straightLabel.append(straighteningInput, straighteningOutput);
     zoomLabel.append(zoomInput, zoomOutput);
     cropGrid.append(
@@ -617,7 +667,7 @@ async function setupPhotoEditor(
       positionRow,
       cropActions,
     );
-    cropControls.append(cropGrid);
+    cropControls.append(autoAlignSetting, cropGrid);
 
     const syncCropControls = (): void => {
       aspectSelect.value = activePhotoGeometry.aspect;
@@ -626,7 +676,17 @@ async function setupPhotoEditor(
         `${activePhotoGeometry.straighteningDegrees.toFixed(1)}°`;
       zoomInput.value = String(activePhotoGeometry.crop.scale);
       zoomOutput.textContent = `${Math.round(activePhotoGeometry.crop.scale * 100)}%`;
+      undoAutoAlign.disabled = !autoAlignApplied;
     };
+
+    autoAlignSettingInput.addEventListener("change", () => {
+      setAutoAlignEnabled(autoAlignSettingInput.checked);
+      setStatus(
+        autoAlignSettingInput.checked
+          ? "Automatic photo alignment enabled."
+          : "Automatic photo alignment disabled.",
+      );
+    });
 
     cropPanel.addEventListener("toggle", () => {
       if (cropPanel.open) {
@@ -672,9 +732,53 @@ async function setupPhotoEditor(
 
     resetGeometry.addEventListener("click", () => {
       activePhotoGeometry = createPhotoGeometry();
+      autoAlignUndoGeometry = createPhotoGeometry();
+      autoAlignApplied = false;
       syncCropControls();
       renderPreview();
+      scheduleCurrentExport();
       setStatus("Geometry reset to the oriented source.");
+    });
+    autoAlign.addEventListener("click", async () => {
+      autoAlign.disabled = true;
+      try {
+        const tilt = await analyzeOrientedPhotoTilt(decoded.image);
+        if (activeSessionId !== session.id) {
+          return;
+        }
+        if (!tilt.applied) {
+          setStatus(
+            `Auto align not applied: ${tilt.reason}`,
+          );
+          return;
+        }
+        autoAlignUndoGeometry = clonePhotoGeometry(activePhotoGeometry);
+        activePhotoGeometry.straighteningDegrees = tilt.angle;
+        cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
+        autoAlignApplied = true;
+        syncCropControls();
+        renderPreview();
+        scheduleCurrentExport();
+        setStatus(
+          `Auto align applied (${tilt.angle.toFixed(1)}°, ${(tilt.confidence * 100).toFixed(0)}% confidence).`,
+        );
+      } catch {
+        setStatus("The photo could not be analyzed for alignment.", true);
+      } finally {
+        autoAlign.disabled = false;
+      }
+    });
+    undoAutoAlign.addEventListener("click", () => {
+      if (!autoAlignApplied) {
+        return;
+      }
+      activePhotoGeometry = clonePhotoGeometry(autoAlignUndoGeometry);
+      cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
+      autoAlignApplied = false;
+      syncCropControls();
+      renderPreview();
+      scheduleCurrentExport();
+      setStatus("Automatic alignment undone.");
     });
     cancelGeometry.addEventListener("click", () => {
       activePhotoGeometry = clonePhotoGeometry(cropEditSnapshot);
