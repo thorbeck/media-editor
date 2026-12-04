@@ -1,0 +1,55 @@
+# Pocket media processor
+
+A private, mobile-first, preset-driven photo and video processor. Working title only.
+
+## Philosophy
+
+Make everyday mobile media look the way I like, with as little interaction as possible. This is not Lightroom, Snapseed, a gallery, or a timeline editor. The default state is ready to share, not ready to edit.
+
+## Workflow
+
+1. Capture a photo or short video with the native camera.
+2. Share one file to the installed PWA (or pick a file manually).
+3. Automatically apply the personal style and, for photos, confidently detected straightening with a safe crop.
+4. Optionally adjust style strength, individual settings, rotation or crop.
+5. Share the processed file through Android's native share sheet, or save it locally.
+
+## Principles
+
+- Android Chrome on Pixel 9 is the primary target; test on the actual device.
+- Local processing only. No accounts, analytics, remote media storage or uploads.
+- Offline after initial installation and asset caching.
+- One active media item; no projects, layers, timelines or batch editing.
+- Non-destructive edits: retain the source until the session is discarded.
+- Fast preview at reduced resolution; export from the original at an appropriate resolution.
+- Preserve aspect ratio unless explicitly cropped. Avoid surprising automatic changes.
+- Prefer web standards, readable TypeScript, semantic HTML, CSS and small modules. No UI framework by default.
+- Accessibility: labelled controls, visible focus, keyboard support, adequate touch targets and understandable progress/errors.
+- Use dependencies only where they remove meaningful complexity. Do not introduce a large image/video framework by default.
+
+## Technical direction
+
+Vite + TypeScript; native DOM and Web Components where useful; service worker; IndexedDB for presets and incoming files; WebGL 2 for shared rendering; WebCodecs and Mediabunny for video container handling. Use workers where profiling justifies them. Treat SDR sRGB photos and SDR H.264/AAC MP4 video as the initial export targets. HDR preservation is not a first-release requirement; detect unsupported inputs or warn about dynamic-range loss rather than silently mangling colors.
+
+## First release
+
+Photos first, then single short video clips. Photo styling, crop and native sharing are the first useful milestone. Auto alignment follows once manual geometry is reliable. Video shares the color/style pipeline and supports manual framing, but automatic video stabilization or per-frame alignment is not required. Initial video export target is at most 1080p (long edge up to 1920 px, preserving orientation/aspect), at source frame rate where supported. Do not upscale. Preserve audio when supported; never silently drop it.
+
+## TODOs (not first release)
+
+- [ ] Content-aware subject cropping and saliency detection.
+- [ ] Adaptive scene presets, automatic exposure and white balance.
+- [ ] More presets, LUT import/export, film grain and vignette.
+- [ ] Ultra HDR gain-map preservation, wide gamut and HDR video export.
+- [ ] HEIC/HEVC support beyond what the device/browser can decode.
+- [ ] 4K video export and advanced bitrate/codec controls.
+- [ ] Video trim, stabilization and automatic video horizon correction.
+- [ ] OPFS for large temporary media if IndexedDB becomes a bottleneck.
+- [ ] Worker/OffscreenCanvas optimization based on actual profiling.
+- [ ] WebGPU renderer if WebGL 2 becomes limiting.
+- [ ] Optional EXIF metadata preservation (strip location by default).
+- [ ] iOS and broader browser support.
+
+## Definition of done
+
+Each increment builds, type-checks and passes relevant automated tests. Report manual checks still required on Pixel 9. Handle failures without losing the original or leaving stale busy states. Keep code scoped to the current prompt. Document browser limitations and actual behavior rather than promising universal support.
