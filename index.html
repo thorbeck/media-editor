@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#17151d" />
+    <meta name="description" content="Private, mobile-first photo and video processing." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <title>Pocket media processor</title>
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="app-header">
+        <h1>Pocket media processor</h1>
+      </header>
+
+      <section class="import-state" aria-labelledby="import-title">
+        <div class="import-copy">
+          <h2 id="import-title">Import media</h2>
+          <p>Choose a photo or short video to begin.</p>
+        </div>
+        <input id="media-input" type="file" accept="image/*,video/*" />
+        <label class="import-button" for="media-input">Choose media</label>
+      </section>
+
+      <section class="editor-region" aria-label="Editor">
+        <p>Editor placeholder</p>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

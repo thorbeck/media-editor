@@ -1,0 +1,55 @@
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, test } from "vitest";
+import { getPrecacheEntries } from "../vite.config";
+
+const temporaryDirectories: string[] = [];
+
+afterEach(() => {
+  for (const directory of temporaryDirectories.splice(0)) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+describe("PWA build", () => {
+  test("selects app shell and built assets for precaching", () => {
+    const distDir = mkdtempSync(join(tmpdir(), "media-editor-dist-"));
+    temporaryDirectories.push(distDir);
+    mkdirSync(join(distDir, "assets"));
+    writeFileSync(join(distDir, "index.html"), "<main></main>");
+    writeFileSync(join(distDir, "manifest.webmanifest"), "{}");
+    writeFileSync(join(distDir, "sw.js"), "service worker");
+    writeFileSync(join(distDir, "assets", "app.js"), "console.log()");
+
+    expect(getPrecacheEntries(distDir)).toEqual([
+      "/assets/app.js",
+      "/index.html",
+      "/manifest.webmanifest",
+    ]);
+  });
+
+  test("uses root standalone manifest metadata", () => {
+    const manifest = JSON.parse(
+      readFileSync(join(process.cwd(), "public", "manifest.webmanifest"), "utf8"),
+    ) as {
+      name: string;
+      start_url: string;
+      scope: string;
+      display: string;
+      icons: Array<{ sizes: string; purpose: string }>;
+    };
+
+    expect(manifest.name).toBe("Pocket media processor");
+    expect(manifest.start_url).toBe("/");
+    expect(manifest.scope).toBe("/");
+    expect(manifest.display).toBe("standalone");
+    expect(manifest.icons).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sizes: "192x192" }),
+        expect.objectContaining({ sizes: "512x512", purpose: "any" }),
+        expect.objectContaining({ sizes: "512x512", purpose: "maskable" }),
+      ]),
+    );
+  });
+});

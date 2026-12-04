@@ -53,3 +53,29 @@ Photos first, then single short video clips. Photo styling, crop and native shar
 ## Definition of done
 
 Each increment builds, type-checks and passes relevant automated tests. Report manual checks still required on Pixel 9. Handle failures without losing the original or leaving stale busy states. Keep code scoped to the current prompt. Document browser limitations and actual behavior rather than promising universal support.
+
+## Development
+
+Use Node.js 18 or newer.
+
+```text
+npm install
+npm run dev
+npm run typecheck
+npm run test
+npm run build
+npm run preview
+```
+
+The PWA shell uses Vite at root scope. A secure context is required for service worker installation and PWA installation. Use `http://localhost` for local development. Use HTTPS for every network deployment; the preview server is for local build inspection, not a public Android install.
+
+To test installation on Android:
+
+1. Deploy the production `dist` directory to an HTTPS origin.
+2. Open the origin in Android Chrome.
+3. Visit once successfully, so Chrome can cache the app shell.
+4. Use Chrome's install action or confirm the install prompt.
+5. Open the installed app and confirm it starts in standalone mode.
+6. Disable network access and open the installed app or an in-scope URL. Confirm the shell loads offline.
+
+Manual checks require a real device for install prompts and Chrome behavior. HTTPS certificates and browser engagement rules can vary.
