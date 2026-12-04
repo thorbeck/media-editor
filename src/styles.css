@@ -126,32 +126,97 @@ label {
 .preview-controls {
   display: grid;
   width: 100%;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 1fr;
   gap: 0.75rem;
-  align-items: end;
+  align-items: start;
 }
 
-.strength-control {
+.tune-panel {
+  width: 100%;
+  border: 1px solid var(--surface-border);
+  border-radius: 0.75rem;
+  background: #211e28;
+}
+
+.tune-panel summary {
+  min-height: 44px;
+  padding: 0.75rem 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tune-panel summary:focus-visible,
+.tune-reset:focus-visible,
+.preset-actions button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+
+.tune-controls {
   display: grid;
-  grid-template-columns: 1fr auto;
+  gap: 0.25rem;
+  padding: 0 0.75rem 0.75rem;
+}
+
+.tune-row {
+  display: grid;
+  grid-template-columns: minmax(6.5rem, 1fr) minmax(8rem, 2fr) 4.25rem;
   gap: 0.5rem;
-  color: #f7f4fa;
+  align-items: center;
+  min-height: 44px;
   font-weight: 700;
 }
 
-.strength-control input {
-  grid-column: 1 / -1;
+.tune-row input {
   width: 100%;
   accent-color: var(--accent);
 }
 
-.strength-control output {
-  min-width: 3rem;
+.tune-row output {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
+.tune-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -0.25rem;
+  margin-bottom: 0.25rem;
+}
+
+.tune-reset,
+.preset-actions button {
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--surface-border);
+  border-radius: 0.625rem;
+  color: #f7f4fa;
+  background: #2f2a3a;
+  cursor: pointer;
+}
+
+.preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.preset-actions .save-default {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.preset-status {
+  min-height: 1.25rem;
+  margin: 0.5rem 0 0;
+  color: #bbb4c6;
+  font-size: 0.875rem;
+}
+
 .compare-original {
+  justify-self: start;
   min-height: 44px;
   padding: 0.6rem 0.8rem;
   border: 1px solid var(--surface-border);
@@ -168,7 +233,7 @@ label {
 }
 
 .compare-original:focus-visible,
-.strength-control input:focus-visible {
+.tune-row input:focus-visible {
   outline: 3px solid #fff;
   outline-offset: 3px;
 }

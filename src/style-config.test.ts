@@ -1,10 +1,12 @@
 import { describe, expect, test } from "vitest";
 import {
   clampStyleSettings,
+  clonePhotoStyleSettings,
   createDefaultStyleSettings,
   NEUTRAL_PHOTO_STYLE,
   serializePhotoStyleSettings,
 } from "./style-config";
+import { normalizeStoredPreset, PRESET_VERSION } from "./preset-store";
 
 describe("photo style configuration", () => {
   test("neutral settings are an identity-style configuration", () => {
@@ -82,5 +84,42 @@ describe("photo style configuration", () => {
       },
       strength: 100,
     });
+  });
+
+  test("clones settings without sharing nested style data", () => {
+    const original = createDefaultStyleSettings();
+    const clone = clonePhotoStyleSettings(original);
+    clone.style.contrast = 0.5;
+
+    expect(original.style.contrast).not.toBe(clone.style.contrast);
+  });
+
+  test("preset normalization supplies missing values and clamps malformed numbers", () => {
+    const normalized = normalizeStoredPreset({
+      version: PRESET_VERSION,
+      settings: {
+        style: {
+          exposure: 20,
+          contrast: "bad",
+        },
+        strength: 140,
+      },
+    });
+
+    expect(normalized.style.exposure).toBe(2);
+    expect(normalized.style.contrast).toBe(0.12);
+    expect(normalized.style.saturation).toBe(0.10);
+    expect(normalized.strength).toBe(100);
+  });
+
+  test("unsupported preset versions recover to built-in defaults", () => {
+    expect(normalizeStoredPreset({
+      version: 99,
+      settings: null,
+    })).toEqual(createDefaultStyleSettings());
+  });
+
+  test("malformed preset values recover to built-in defaults", () => {
+    expect(normalizeStoredPreset("bad")).toEqual(createDefaultStyleSettings());
   });
 });

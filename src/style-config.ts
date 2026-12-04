@@ -76,6 +76,15 @@ export function createDefaultStyleSettings(): PhotoStyleSettings {
   };
 }
 
+export function clonePhotoStyleSettings(
+  settings: PhotoStyleSettings,
+): PhotoStyleSettings {
+  return {
+    style: { ...settings.style },
+    strength: settings.strength,
+  };
+}
+
 export function serializePhotoStyleSettings(settings: PhotoStyleSettings): string {
   return JSON.stringify(clampStyleSettings(settings));
 }

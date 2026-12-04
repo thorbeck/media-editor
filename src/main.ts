@@ -9,10 +9,13 @@ import { ExportManager, type ExportSource } from "./export-manager";
 import { fitWithin, GpuRendererError, WebGlPhotoRenderer } from "./photo-renderer";
 import { decodePhoto, renderPhotoToBlob } from "./photo-export";
 import {
+  clonePhotoStyleSettings,
   createDefaultStyleSettings,
-  DEFAULT_PHOTO_STRENGTH,
+  PHOTO_STYLE_RANGES,
+  type PhotoStyle,
   type PhotoStyleSettings,
 } from "./style-config";
+import { readDefaultPreset, writeDefaultPreset } from "./preset-store";
 
 const input = document.querySelector<HTMLInputElement>("#media-input");
 const status = document.querySelector<HTMLElement>("#import-status");
@@ -26,7 +29,10 @@ let activeObjectUrl: string | null = null;
 const temporaryDownloadUrls = new Set<string>();
 let exportManager = new ExportManager();
 let activePhotoSettings = createDefaultStyleSettings();
+let activeSavedPhotoSettings = createDefaultStyleSettings();
 let activePhotoRenderer: WebGlPhotoRenderer | null = null;
+let presetLoaded = false;
+const presetLoadPromise = readDefaultPreset();
 
 function setStatus(message: string, isError = false): void {
   if (!status) {
@@ -205,7 +211,18 @@ async function setupPhotoEditor(
   if (!editor) {
     return;
   }
-  activePhotoSettings = createDefaultStyleSettings();
+  const presetLoad = await presetLoadPromise;
+  if (activeSessionId !== session.id) {
+    return;
+  }
+  if (!presetLoaded) {
+    activeSavedPhotoSettings = clonePhotoStyleSettings(presetLoad.settings);
+    presetLoaded = true;
+  }
+  activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
+  if (presetLoad.warning) {
+    setStatus(presetLoad.warning, true);
+  }
   activePhotoRenderer?.dispose();
   activePhotoRenderer = null;
 
@@ -216,32 +233,21 @@ async function setupPhotoEditor(
   const controls = document.createElement("div");
   controls.className = "preview-controls";
 
-  const strengthLabel = document.createElement("label");
-  strengthLabel.className = "strength-control";
-  strengthLabel.htmlFor = "photo-strength";
-  strengthLabel.textContent = "Strength";
-
-  const strengthInput = document.createElement("input");
-  strengthInput.id = "photo-strength";
-  strengthInput.type = "range";
-  strengthInput.min = "0";
-  strengthInput.max = "100";
-  strengthInput.step = "1";
-  strengthInput.value = String(DEFAULT_PHOTO_STRENGTH);
-  strengthInput.setAttribute("aria-label", "Style strength");
-
-  const strengthValue = document.createElement("output");
-  strengthValue.htmlFor = strengthInput.id;
-  strengthValue.textContent = `${DEFAULT_PHOTO_STRENGTH}%`;
-
   const compareButton = document.createElement("button");
   compareButton.type = "button";
   compareButton.className = "compare-original";
   compareButton.textContent = "Hold to see original";
   compareButton.setAttribute("aria-pressed", "false");
 
-  strengthLabel.append(strengthInput, strengthValue);
-  controls.append(strengthLabel, compareButton);
+  const tunePanel = document.createElement("details");
+  tunePanel.className = "tune-panel";
+  const tuneSummary = document.createElement("summary");
+  tuneSummary.textContent = "Tune";
+  const tuneControls = document.createElement("div");
+  tuneControls.className = "tune-controls";
+  tunePanel.append(tuneSummary, tuneControls);
+
+  controls.append(compareButton, tunePanel);
   editor.replaceChildren(canvas, controls);
 
   try {
@@ -290,9 +296,8 @@ async function setupPhotoEditor(
 
     renderPreview();
 
-    strengthInput.addEventListener("input", () => {
-      activePhotoSettings.strength = strengthInput.valueAsNumber;
-      strengthValue.textContent = `${activePhotoSettings.strength}%`;
+    const scheduleCurrentExport = (): void => {
+      exportManager.invalidate();
       renderPreview();
       const source = {
         blob: session.blob,
@@ -315,7 +320,177 @@ async function setupPhotoEditor(
           }
         },
       );
+    };
+
+    const parameterLabels: Readonly<Record<keyof PhotoStyle, string>> = {
+      exposure: "Exposure",
+      contrast: "Contrast",
+      saturation: "Saturation",
+      vibrance: "Vibrance",
+      warmth: "Warmth",
+      shadows: "Shadows",
+      highlights: "Highlights",
+      localContrast: "Local contrast",
+    };
+    const styleInputs = new Map<
+      keyof PhotoStyle,
+      { input: HTMLInputElement; output: HTMLOutputElement }
+    >();
+
+    const formatParameterValue = (key: keyof PhotoStyle, value: number): string => {
+      if (key === "localContrast") {
+        return value.toFixed(2);
+      }
+      if (value > 0) {
+        return `+${value.toFixed(2)}`;
+      }
+      return value.toFixed(2);
+    };
+
+    const settingsMatchSaved = (): boolean =>
+      JSON.stringify(activePhotoSettings) === JSON.stringify(activeSavedPhotoSettings);
+
+    const updatePresetStatus = (): void => {
+      presetStatus.textContent = settingsMatchSaved()
+        ? "Using saved default"
+        : "Unsaved session adjustments";
+    };
+
+    const syncTuneControls = (): void => {
+      strengthInput.value = String(activePhotoSettings.strength);
+      strengthOutput.textContent = `${activePhotoSettings.strength}%`;
+      for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
+        const control = styleInputs.get(key);
+        if (control) {
+          control.input.value = String(activePhotoSettings.style[key]);
+          control.output.textContent = formatParameterValue(
+            key,
+            activePhotoSettings.style[key],
+          );
+        }
+      }
+      updatePresetStatus();
+    };
+
+    const strengthRow = document.createElement("label");
+    strengthRow.className = "tune-row";
+    strengthRow.htmlFor = "photo-strength";
+    const strengthName = document.createElement("span");
+    strengthName.textContent = "Strength";
+    const strengthInput = document.createElement("input");
+    strengthInput.id = "photo-strength";
+    strengthInput.type = "range";
+    strengthInput.min = "0";
+    strengthInput.max = "100";
+    strengthInput.step = "1";
+    strengthInput.setAttribute("aria-label", "Style strength");
+    const strengthOutput = document.createElement("output");
+    strengthOutput.htmlFor = strengthInput.id;
+    const strengthReset = document.createElement("button");
+    strengthReset.type = "button";
+    strengthReset.className = "tune-reset";
+    strengthReset.textContent = "Reset";
+    strengthReset.setAttribute("aria-label", "Reset style strength");
+    strengthRow.append(strengthName, strengthInput, strengthOutput);
+    const strengthActions = document.createElement("div");
+    strengthActions.className = "tune-row-actions";
+    strengthActions.append(strengthReset);
+    tuneControls.append(strengthRow, strengthActions);
+
+    strengthInput.addEventListener("input", () => {
+      activePhotoSettings.strength = strengthInput.valueAsNumber;
+      strengthOutput.textContent = `${activePhotoSettings.strength}%`;
+      updatePresetStatus();
+      scheduleCurrentExport();
     });
+    strengthReset.addEventListener("click", () => {
+      activePhotoSettings.strength = activeSavedPhotoSettings.strength;
+      syncTuneControls();
+      scheduleCurrentExport();
+    });
+
+    for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
+      const [minimum, maximum] = PHOTO_STYLE_RANGES[key];
+      const row = document.createElement("label");
+      row.className = "tune-row";
+      row.htmlFor = `photo-${key}`;
+      const name = document.createElement("span");
+      name.textContent = parameterLabels[key];
+      const input = document.createElement("input");
+      input.id = `photo-${key}`;
+      input.type = "range";
+      input.min = String(minimum);
+      input.max = String(maximum);
+      input.step = key === "localContrast" ? "0.01" : "0.01";
+      input.setAttribute("aria-label", parameterLabels[key]);
+      const output = document.createElement("output");
+      output.htmlFor = input.id;
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.className = "tune-reset";
+      reset.textContent = "Reset";
+      reset.setAttribute("aria-label", `Reset ${parameterLabels[key].toLowerCase()}`);
+      row.append(name, input, output);
+      const actions = document.createElement("div");
+      actions.className = "tune-row-actions";
+      actions.append(reset);
+      tuneControls.append(row, actions);
+      styleInputs.set(key, { input, output });
+
+      input.addEventListener("input", () => {
+        activePhotoSettings.style[key] = input.valueAsNumber;
+        output.textContent = formatParameterValue(key, input.valueAsNumber);
+        updatePresetStatus();
+        scheduleCurrentExport();
+      });
+      reset.addEventListener("click", () => {
+        activePhotoSettings.style[key] = activeSavedPhotoSettings.style[key];
+        syncTuneControls();
+        scheduleCurrentExport();
+      });
+    }
+
+    const presetActions = document.createElement("div");
+    presetActions.className = "preset-actions";
+    const resetAll = document.createElement("button");
+    resetAll.type = "button";
+    resetAll.textContent = "Reset all";
+    const savePreset = document.createElement("button");
+    savePreset.type = "button";
+    savePreset.className = "save-default";
+    savePreset.textContent = "Save as default";
+    const presetStatus = document.createElement("p");
+    presetStatus.className = "preset-status";
+    presetStatus.setAttribute("aria-live", "polite");
+    presetActions.append(resetAll, savePreset);
+    tuneControls.append(presetActions, presetStatus);
+
+    resetAll.addEventListener("click", () => {
+      activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
+      syncTuneControls();
+      scheduleCurrentExport();
+      setStatus("Session adjustments reset to the saved default.");
+    });
+    savePreset.addEventListener("click", async () => {
+      savePreset.disabled = true;
+      const settingsToSave = clonePhotoStyleSettings(activePhotoSettings);
+      try {
+        await writeDefaultPreset(settingsToSave);
+        activeSavedPhotoSettings = clonePhotoStyleSettings(settingsToSave);
+        syncTuneControls();
+        if (settingsMatchSaved()) {
+          setStatus("Current adjustments saved as the default.");
+        } else {
+          setStatus("The saved snapshot is now the default. New session adjustments remain unsaved.");
+        }
+      } catch {
+        setStatus("The default preset could not be saved.", true);
+      } finally {
+        savePreset.disabled = false;
+      }
+    });
+
+    syncTuneControls();
 
     const setComparison = (active: boolean): void => {
       comparingOriginal = active;
