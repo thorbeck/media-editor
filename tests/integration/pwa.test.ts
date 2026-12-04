@@ -96,4 +96,11 @@ describe("PWA build", () => {
     expect(source).toContain("await persistSharedMedia(media)");
     expect(source).toContain("303");
   });
+
+  test("falls back to app shell when a session route returns 404", () => {
+    const source = readFileSync(join(process.cwd(), "public", "sw.js"), "utf8");
+
+    expect(source).toContain("response.status !== 404");
+    expect(source).toContain("caches.match(`${BASE_PATH}index.html`)");
+  });
 });

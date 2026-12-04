@@ -19,17 +19,21 @@ async function removeObsoleteCaches() {
 
 async function networkFirstNavigation(request) {
   try {
-    return await fetch(request);
-  } catch {
-    const fallback = await caches.match(`${BASE_PATH}index.html`);
-    if (fallback) {
-      return fallback;
+    const response = await fetch(request);
+    if (response.status !== 404) {
+      return response;
     }
-    return new Response("Offline", {
-      status: 503,
-      statusText: "Offline",
-    });
+  } catch {
   }
+
+  const fallback = await caches.match(`${BASE_PATH}index.html`);
+  if (fallback) {
+    return fallback;
+  }
+  return new Response("Offline", {
+    status: 503,
+    statusText: "Offline",
+  });
 }
 
 async function cacheFirstAsset(request) {

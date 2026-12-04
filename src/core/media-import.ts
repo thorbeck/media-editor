@@ -8,7 +8,7 @@ export interface MediaMetadata {
 }
 
 export function parseSessionId(pathname: string): string | null {
-  const match = /^\/session\/([A-Za-z0-9-]+)\/?$/.exec(pathname);
+  const match = /\/session\/([A-Za-z0-9-]+)\/?$/.exec(pathname);
   return match?.[1] ?? null;
 }
 

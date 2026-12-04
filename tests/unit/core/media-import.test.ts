@@ -5,6 +5,7 @@ describe("media import", () => {
   test("parses only session URLs", () => {
     expect(parseSessionId("/session/1234-abcd")).toBe("1234-abcd");
     expect(parseSessionId("/session/1234-abcd/")).toBe("1234-abcd");
+    expect(parseSessionId("/media-editor/session/1234-abcd")).toBe("1234-abcd");
     expect(parseSessionId("/")).toBeNull();
     expect(parseSessionId("/session/not valid")).toBeNull();
   });
