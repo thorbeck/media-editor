@@ -1,4 +1,4 @@
-# Pocket media processor
+# snapshift
 
 A private, mobile-first, preset-driven photo and video processor. Working title only.
 

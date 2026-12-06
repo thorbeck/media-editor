@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" style="--accent:#ff6600;--surface:#0c0d15;--highlight:#fff">
+  <defs>
+    <linearGradient id="frame" x1="0" y1="1" x2="1" y2="0" gradientUnits="objectBoundingBox">
+      <stop offset="0.15" stop-color="var(--accent,#00e5fa)"/>
+      <stop offset="1" stop-color="var(--highlight,#fff)"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#252833"/>
+      <stop offset=".55" stop-color="#696b76"/>
+      <stop offset="1" stop-color="#191c26"/>
+    </linearGradient>
+    <clipPath id="inside">
+      <path d="M48 40 81 36 Q90 35 89 45 L85 76 Q84 83 77 84 L45 87 Q36 88 37 79 L41 49 Q42 42 48 40Z"/>
+    </clipPath>
+  </defs>
+  <path fill="var(--surface,#0c0d15)" d="M48 40 81 36 Q90 35 89 45 L85 76 Q84 83 77 84 L45 87 Q36 88 37 79 L41 49 Q42 42 48 40Z"/>
+  <g clip-path="url(#inside)">
+    <path fill="url(#fold)" d="M36 87 61 82 Q67 81 72 74 L90 51 79 78 Q75 86 66 87Z"/>
+    <path fill="var(--highlight,#fff)" d="M34 77 48 63 Q49.5 61.5 51 63 L54 66 65 55 Q67 53 69 55 L75 62 Q77 64 75 66 L64 78 Q61 81 57 81 L35 84Z"/>
+    <circle cx="53" cy="50.5" r="4.8" fill="var(--accent,#00e5fa)"/>
+  </g>
+  <path d="M48 37 81 33 Q95 31 92 46 L88 77 Q87 86 78 87 L45 90 Q31 91 34 77 L38 48 Q39 39 48 37Z" fill="none" stroke="url(#frame)" stroke-width="6.4" stroke-linejoin="round"/>
+</svg>

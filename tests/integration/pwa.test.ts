@@ -64,7 +64,7 @@ describe("PWA build", () => {
       icons: Array<{ sizes: string; purpose: string }>;
     };
 
-    expect(manifest.name).toBe("Pocket media processor");
+    expect(manifest.name).toBe("snapshift");
     expect(manifest.start_url).toBe("./");
     expect(manifest.scope).toBe("./");
     expect(manifest.display).toBe("standalone");

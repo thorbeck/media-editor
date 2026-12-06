@@ -1,4 +1,4 @@
-const CACHE_PREFIX = "pocket-media-processor";
+const CACHE_PREFIX = "snapshift";
 const CACHE_NAME = "__CACHE_NAME__";
 const PRECACHE_URLS = __PRECACHE_MANIFEST__;
 const BASE_PATH = "__BASE_PATH__";

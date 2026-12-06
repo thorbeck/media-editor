@@ -39,6 +39,17 @@ label {
   padding: 1rem;
 }
 
+.app-header {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.app-logo {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
 .app-header h1 {
   margin: 0;
   font-size: 1.125rem;
