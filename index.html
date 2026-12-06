@@ -7,7 +7,6 @@
     <meta name="description" content="Private, mobile-first photo and video processing." />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icons/snapshift.svg" />
-    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <title>snapshift</title>
   </head>
   <body>
@@ -26,10 +25,18 @@
         <label class="import-button" for="media-input">Choose media</label>
         <p id="import-status" role="status" aria-live="polite"></p>
         <div class="action-buttons">
-          <button id="share-media" type="button" hidden disabled>Share</button>
-          <button id="save-media" type="button" disabled>Save</button>
-          <button id="cancel-export" type="button" hidden>Cancel export</button>
-          <button id="discard-media" type="button" hidden>Discard media</button>
+          <embla-button id="share-media" variant="secondary" type="button" hidden disabled
+            >Share</embla-button
+          >
+          <embla-button id="save-media" variant="primary" type="button" disabled
+            >Save</embla-button
+          >
+          <embla-button id="cancel-export" variant="secondary" type="button" hidden
+            >Cancel export</embla-button
+          >
+          <embla-button id="discard-media" variant="danger" type="button" hidden
+            >Discard media</embla-button
+          >
         </div>
       </section>
 

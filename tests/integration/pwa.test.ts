@@ -61,7 +61,7 @@ describe("PWA build", () => {
           files: { name: string; accept: string[] };
         };
       };
-      icons: Array<{ sizes: string; purpose: string }>;
+      icons: Array<{ src: string; sizes: string; type: string; purpose: string }>;
     };
 
     expect(manifest.name).toBe("snapshift");
@@ -81,9 +81,12 @@ describe("PWA build", () => {
     });
     expect(manifest.icons).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ sizes: "192x192" }),
-        expect.objectContaining({ sizes: "512x512", purpose: "any" }),
-        expect.objectContaining({ sizes: "512x512", purpose: "maskable" }),
+        expect.objectContaining({
+          src: "./icons/snapshift.svg",
+          sizes: "any",
+          type: "image/svg+xml",
+          purpose: "any",
+        }),
       ]),
     );
   });

@@ -18,6 +18,7 @@
     "vitest": "^4.1.12"
   },
   "dependencies": {
+    "@thorbeck/embla": "^2.2.1",
     "mediabunny": "^1.66.5"
   }
 }

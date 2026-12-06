@@ -1,4 +1,5 @@
 import "./styles.css";
+import { EmblaButton, embla } from "@thorbeck/embla";
 import {
   cleanupAbandonedSessions,
   discardSession,
@@ -37,13 +38,15 @@ import {
 } from "../video/video-session-adapter";
 import { exportVideoToMp4 } from "../video/video-export";
 
+embla.register(EmblaButton);
+
 const input = document.querySelector<HTMLInputElement>("#media-input");
 const status = document.querySelector<HTMLElement>("#import-status");
 const editor = document.querySelector<HTMLElement>("#editor-region");
-const discardButton = document.querySelector<HTMLButtonElement>("#discard-media");
-const shareButton = document.querySelector<HTMLButtonElement>("#share-media");
-const saveButton = document.querySelector<HTMLButtonElement>("#save-media");
-const cancelExportButton = document.querySelector<HTMLButtonElement>("#cancel-export");
+const discardButton = document.querySelector<HTMLElement>("#discard-media");
+const shareButton = document.querySelector<HTMLElement>("#share-media");
+const saveButton = document.querySelector<HTMLElement>("#save-media");
+const cancelExportButton = document.querySelector<HTMLElement>("#cancel-export");
 
 let activeSessionId: string | null = null;
 let activeObjectUrl: string | null = null;
@@ -59,6 +62,17 @@ let activePhotoGeometry = createPhotoGeometry();
 let cropEditSnapshot = createPhotoGeometry();
 let autoAlignUndoGeometry = createPhotoGeometry();
 let autoAlignApplied = false;
+
+function setControlDisabled(control: HTMLElement | null, disabled: boolean): void {
+  if (!control) {
+    return;
+  }
+  if (control instanceof HTMLButtonElement) {
+    control.disabled = disabled;
+    return;
+  }
+  control.toggleAttribute("disabled", disabled);
+}
 
 function setStatus(message: string, isError = false): void {
   if (!status) {
@@ -96,10 +110,10 @@ function updateActionButtons(): void {
 
   if (shareButton) {
     shareButton.hidden = !isShareApiAvailable();
-    shareButton.disabled = !canShareNow;
+    setControlDisabled(shareButton, !canShareNow);
   }
   if (saveButton) {
-    saveButton.disabled = !canSave;
+    setControlDisabled(saveButton, !canSave);
   }
   if (cancelExportButton) {
     cancelExportButton.hidden = exportState.phase !== "preparing";
@@ -1481,7 +1495,7 @@ discardButton?.addEventListener("click", async () => {
     return;
   }
   const id = activeSessionId;
-  discardButton.disabled = true;
+  setControlDisabled(discardButton, true);
   try {
     await discardSession(id);
     activeVideoAdapter?.dispose();
@@ -1504,7 +1518,7 @@ discardButton?.addEventListener("click", async () => {
   } catch (error) {
     setStatus(storageErrorMessage(error), true);
   } finally {
-    discardButton.disabled = false;
+    setControlDisabled(discardButton, false);
     updateActionButtons();
   }
 });
