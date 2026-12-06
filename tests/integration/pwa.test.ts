@@ -61,7 +61,7 @@ describe("PWA build", () => {
           files: { name: string; accept: string[] };
         };
       };
-      icons: Array<{ src: string; sizes: string; type: string; purpose: string }>;
+      icons: Array<{ src: string; sizes: string; type: string; purpose?: string }>;
     };
 
     expect(manifest.name).toBe("snapshift");
@@ -82,19 +82,31 @@ describe("PWA build", () => {
     expect(manifest.icons).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
+          src: "./icons/snapshift.svg",
+          sizes: "any",
+          type: "image/svg+xml",
+          purpose: "any",
+        }),
+        expect.objectContaining({
           src: "./icons/snapshift-pwa.svg",
           sizes: "any",
           type: "image/svg+xml",
-          purpose: "any maskable",
+          purpose: "maskable",
         }),
       ]),
     );
 
-    const icon = readFileSync(
+    const regularIcon = readFileSync(join(process.cwd(), "public", "icons", "snapshift.svg"), "utf8");
+    expect(regularIcon).toContain('width="128" height="128"');
+    expect(regularIcon).toContain("translate(64 64) scale(1.72) translate(-64 -64)");
+
+    const maskableIcon = readFileSync(
       join(process.cwd(), "public", "icons", "snapshift-pwa.svg"),
       "utf8",
     );
-    expect(icon).toContain('<rect width="128" height="128" fill="#17151d"/>');
+    expect(maskableIcon).toContain('<rect width="128" height="128" fill="#17151d"/>');
+    expect(maskableIcon).toContain('width="128" height="128"');
+    expect(maskableIcon).toContain("translate(64 64) scale(1.4) translate(-64 -64)");
   });
 
   test("handles only the in-scope share POST in the service worker", () => {
