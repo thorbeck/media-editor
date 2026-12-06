@@ -23,10 +23,16 @@
   "background_color": "#17151d",
   "icons": [
     {
+      "src": "./icons/snapshift.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
       "src": "./icons/snapshift-pwa.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "maskable"
     }
   ]
 }
