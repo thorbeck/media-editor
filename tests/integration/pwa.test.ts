@@ -82,13 +82,19 @@ describe("PWA build", () => {
     expect(manifest.icons).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          src: "./icons/snapshift.svg",
+          src: "./icons/snapshift-pwa.svg",
           sizes: "any",
           type: "image/svg+xml",
-          purpose: "any",
+          purpose: "any maskable",
         }),
       ]),
     );
+
+    const icon = readFileSync(
+      join(process.cwd(), "public", "icons", "snapshift-pwa.svg"),
+      "utf8",
+    );
+    expect(icon).toContain('<rect width="128" height="128" fill="#17151d"/>');
   });
 
   test("handles only the in-scope share POST in the service worker", () => {
