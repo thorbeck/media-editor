@@ -18,6 +18,21 @@ async function removeObsoleteCaches() {
 }
 
 async function networkFirstNavigation(request) {
+  const requestUrl = new URL(request.url);
+  const normalizedBasePath = BASE_PATH.endsWith("/") ? BASE_PATH.slice(0, -1) : BASE_PATH;
+  const isAppShellNavigation =
+    requestUrl.pathname === BASE_PATH ||
+    requestUrl.pathname === normalizedBasePath ||
+    requestUrl.pathname.startsWith(`${BASE_PATH}session/`);
+
+  if (isAppShellNavigation) {
+    const cache = await caches.open(CACHE_NAME);
+    const appShell = await cache.match(`${BASE_PATH}index.html`);
+    if (appShell) {
+      return appShell;
+    }
+  }
+
   try {
     const response = await fetch(request);
     if (response.status !== 404) {
@@ -26,7 +41,8 @@ async function networkFirstNavigation(request) {
   } catch {
   }
 
-  const fallback = await caches.match(`${BASE_PATH}index.html`);
+  const cache = await caches.open(CACHE_NAME);
+  const fallback = await cache.match(`${BASE_PATH}index.html`);
   if (fallback) {
     return fallback;
   }
