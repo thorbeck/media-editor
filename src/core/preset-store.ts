@@ -5,6 +5,8 @@ import {
   DEFAULT_PHOTO_STYLE,
   DEFAULT_PHOTO_STRENGTH,
   PHOTO_STYLE_RANGES,
+  FILM_RANGES,
+  type FilmSettings,
   type PhotoStyle,
   type PhotoStyleSettings,
 } from "../photo/style-config";
@@ -74,9 +76,19 @@ export function normalizeStoredPreset(value: unknown): PhotoStyleSettings {
     settingsRecord.strength,
     DEFAULT_PHOTO_STRENGTH,
   );
+  const filmRecord = typeof settingsRecord.film === "object" && settingsRecord.film !== null
+    ? settingsRecord.film as Record<string, unknown>
+    : null;
+  const film = filmRecord ? {} as FilmSettings : undefined;
+  if (film && filmRecord) {
+    for (const key of Object.keys(FILM_RANGES) as (keyof FilmSettings)[]) {
+      film[key] = asFiniteNumber(filmRecord[key], 0);
+    }
+  }
   return clampStyleSettings({
     style,
     strength,
+    ...(film ? { film } : {}),
   });
 }
 

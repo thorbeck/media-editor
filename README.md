@@ -35,6 +35,10 @@ Vite + TypeScript; native DOM and Web Components where useful; Embla tokens/comp
 
 Photo geometry uses browser-oriented decoded source pixels as its coordinate system. Preview and export apply clockwise 90-degree turns, fine straightening around the source center, and the selected crop, in that order. Crop coordinates stay inside the valid, unblanked image content. Export uses the selected crop at its natural available resolution without intentional upscaling.
 
+Photo Tune offers interpretations inspired by Gold 200, Portra 400 and Superia 400, plus neutral rendering. Strength and film controls are adjustable and can be saved as the default. Grain is deterministic at the rendered resolution; preview and export may have different grain patterns because their resolutions differ.
+
+Destination export prepares a centered crop inside the current photo crop for Snapchat or Instagram. Aspect, maximum dimensions, JPEG quality and sharpening are adjustable; small images are not upscaled. The editor preview shows the current crop, not the additional destination crop. Use Share or Save after preparation. The browser's share sheet does not guarantee a particular app.
+
 Photo import analyzes a downscaled copy for strong, consistent near-horizontal or near-vertical edge directions. The automatic correction is applied only above a 68% confidence threshold and is limited to 5 degrees. Weak, diagonal, conflicting, low-detail, or out-of-range evidence is unchanged. The Crop panel provides Auto align, Undo auto align, Reset, and a setting to disable automatic alignment. This analysis is photo-only and never runs on video frames.
 
 ## First release
@@ -45,7 +49,7 @@ Photos first, then single short video clips. Photo styling, crop and native shar
 
 - [ ] Content-aware subject cropping and saliency detection.
 - [ ] Adaptive scene presets, automatic exposure and white balance.
-- [ ] More presets, LUT import/export, film grain and vignette.
+- [ ] More presets, LUT import/export and vignette.
 - [ ] Ultra HDR gain-map preservation, wide gamut and HDR video export.
 - [ ] HEIC/HEVC support beyond what the device/browser can decode.
 - [ ] 4K video export and advanced bitrate/codec controls.

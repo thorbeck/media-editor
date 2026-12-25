@@ -12,10 +12,14 @@ import { decodePhoto, renderPhotoToBlob } from "../photo/photo-export";
 import {
   clonePhotoStyleSettings,
   createDefaultStyleSettings,
+  FILM_PRESETS,
+  FILM_RANGES,
   PHOTO_STYLE_RANGES,
+  NEUTRAL_PHOTO_STYLE,
+  type FilmSettings,
   type PhotoStyle,
-  type PhotoStyleSettings,
 } from "../photo/style-config";
+import { DESTINATION_PROFILES, type ExportAspect, type PhotoExportProfile } from "../photo/export-profile";
 import { readDefaultPreset, writeDefaultPreset } from "../core/preset-store";
 import {
   CROP_ASPECT_LABELS,
@@ -59,6 +63,7 @@ let activeVideoAdapter: VideoSessionAdapter | null = null;
 let presetLoaded = false;
 const presetLoadPromise = readDefaultPreset();
 let activePhotoGeometry = createPhotoGeometry();
+let activePhotoExportProfile: PhotoExportProfile | undefined;
 let cropEditSnapshot = createPhotoGeometry();
 let autoAlignUndoGeometry = createPhotoGeometry();
 let autoAlignApplied = false;
@@ -158,14 +163,13 @@ function installPhotoExport(source: {
   lastModified?: number;
 }, sessionId: string): void {
   exportManager = new ExportManager(async (exportSource) => {
-    const settings = {
-      style: { ...activePhotoSettings.style },
-      strength: activePhotoSettings.strength,
-    } satisfies PhotoStyleSettings;
+    const settings = clonePhotoStyleSettings(activePhotoSettings);
+    const profile = activePhotoExportProfile ? { ...activePhotoExportProfile } : undefined;
     const styledBlob = await renderPhotoToBlob(
       exportSource.blob,
       settings,
       clonePhotoGeometry(activePhotoGeometry),
+      profile,
     );
     if (activeSessionId !== sessionId) {
       throw new GpuRendererError("The media session changed.");
@@ -242,6 +246,7 @@ async function setupPhotoEditor(
     presetLoaded = true;
   }
   activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
+  activePhotoExportProfile = undefined;
   activePhotoGeometry = createPhotoGeometry();
   cropEditSnapshot = createPhotoGeometry();
   autoAlignUndoGeometry = createPhotoGeometry();
@@ -281,7 +286,14 @@ async function setupPhotoEditor(
   cropControls.className = "crop-controls";
   cropPanel.append(cropSummary, cropControls);
 
-  controls.append(compareButton, cropPanel, tunePanel);
+  const exportPanel = document.createElement("details");
+  exportPanel.className = "crop-panel";
+  const exportSummary = document.createElement("summary");
+  exportSummary.textContent = "Destination export";
+  const exportControls = document.createElement("div");
+  exportControls.className = "crop-controls";
+  exportPanel.append(exportSummary, exportControls);
+  controls.append(compareButton, cropPanel, tunePanel, exportPanel);
   editor.replaceChildren(canvas, controls);
 
   try {
@@ -330,8 +342,7 @@ async function setupPhotoEditor(
     const renderPreview = (): void => {
       updateGeometryPreview();
       if (!renderer.render({
-        style: activePhotoSettings.style,
-        strength: activePhotoSettings.strength,
+        ...activePhotoSettings,
         comparingOriginal,
       })) {
         setStatus("The photo preview could not be rendered.", true);
@@ -364,7 +375,139 @@ async function setupPhotoEditor(
           }
         },
       );
+      updateActionButtons();
     };
+
+    const lookLabel = document.createElement("label");
+    lookLabel.textContent = "Film-inspired look ";
+    const lookSelect = document.createElement("select");
+    lookSelect.setAttribute("aria-label", "Film-inspired look");
+    for (const [value, label] of [["custom", "Current settings"], ["neutral", "Neutral"], ...Object.entries(FILM_PRESETS).map(([key, preset]) => [key, preset.label])]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      lookSelect.append(option);
+    }
+    lookLabel.append(lookSelect);
+    tuneControls.append(lookLabel);
+    const filmControls = document.createElement("div");
+    tuneControls.append(filmControls);
+    const filmInputs = new Map<keyof FilmSettings, HTMLInputElement>();
+    for (const key of Object.keys(FILM_RANGES) as (keyof FilmSettings)[]) {
+      const labels: Record<keyof FilmSettings, string> = {
+        fade: "Lifted blacks", rolloff: "Highlight roll-off", shadowTint: "Shadow tint",
+        highlightTint: "Highlight tint", grain: "Grain", halation: "Halation",
+      };
+      const label = document.createElement("label");
+      label.className = "tune-row";
+      label.textContent = labels[key];
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.min = String(FILM_RANGES[key][0]);
+      slider.max = String(FILM_RANGES[key][1]);
+      slider.step = "0.001";
+      slider.setAttribute("aria-label", labels[key]);
+      label.append(slider);
+      filmControls.append(label);
+      filmInputs.set(key, slider);
+      slider.addEventListener("input", () => {
+        if (!activePhotoSettings.film) return;
+        activePhotoSettings.film[key] = slider.valueAsNumber;
+        updatePresetStatus();
+        scheduleCurrentExport();
+      });
+    }
+    lookSelect.addEventListener("change", () => {
+      if (lookSelect.value === "custom") return;
+      activePhotoSettings = lookSelect.value === "neutral"
+        ? { style: { ...NEUTRAL_PHOTO_STYLE }, strength: 100 }
+        : clonePhotoStyleSettings(FILM_PRESETS[lookSelect.value].settings);
+      syncTuneControls();
+      scheduleCurrentExport();
+    });
+
+    const profileNote = document.createElement("p");
+    profileNote.textContent = "Prepare a centered crop for a destination, then use Share or Save. The share sheet chooses the receiving app.";
+    const profileAspect = document.createElement("select");
+    profileAspect.setAttribute("aria-label", "Export aspect ratio");
+    for (const value of ["current", "1:1", "4:5", "9:16", "16:9"]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value === "current" ? "Current crop" : value;
+      profileAspect.append(option);
+    }
+    const profileInputs = new Map<"width" | "height" | "quality" | "sharpening", HTMLInputElement>();
+    const profileFields = [
+      ["width", "Maximum width (px)", 1, 8192, 1],
+      ["height", "Maximum height (px)", 1, 8192, 1],
+      ["quality", "JPEG quality", 0.1, 1, 0.01],
+      ["sharpening", "Output sharpening", 0, 0.5, 0.01],
+    ] as const;
+    const profileFieldsContainer = document.createElement("div");
+    profileFieldsContainer.className = "crop-grid";
+    const aspectLabelExport = document.createElement("label");
+    aspectLabelExport.textContent = "Export aspect";
+    aspectLabelExport.append(profileAspect);
+    profileFieldsContainer.append(aspectLabelExport);
+    for (const [key, text, min, max, step] of profileFields) {
+      const label = document.createElement("label");
+      label.textContent = text;
+      const field = document.createElement("input");
+      field.type = "number";
+      field.min = String(min);
+      field.max = String(max);
+      field.step = String(step);
+      label.append(field);
+      profileFieldsContainer.append(label);
+      profileInputs.set(key, field);
+    }
+    const syncProfile = (): void => {
+      if (!activePhotoExportProfile) return;
+      profileAspect.value = activePhotoExportProfile.aspect;
+      for (const [key, field] of profileInputs) field.value = String(activePhotoExportProfile[key]);
+    };
+    const changeProfile = (): void => {
+      if (!activePhotoExportProfile) return;
+      activePhotoExportProfile.aspect = profileAspect.value as ExportAspect;
+      for (const [key, , min, max] of profileFields) {
+        const field = profileInputs.get(key)!;
+        if (!Number.isFinite(field.valueAsNumber)) {
+          field.value = String(activePhotoExportProfile[key]);
+          continue;
+        }
+        const value = key === "width" || key === "height" ? Math.round(field.valueAsNumber) : field.valueAsNumber;
+        activePhotoExportProfile[key] = Math.min(max, Math.max(min, value));
+        field.value = String(activePhotoExportProfile[key]);
+      }
+      scheduleCurrentExport();
+    };
+    profileAspect.addEventListener("change", changeProfile);
+    for (const field of profileInputs.values()) field.addEventListener("change", changeProfile);
+    const profileActions = document.createElement("div");
+    profileActions.className = "crop-action-row";
+    for (const destination of ["snapchat", "instagram"] as const) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = `Prepare for ${destination === "snapchat" ? "Snapchat" : "Instagram"}`;
+      button.addEventListener("click", () => {
+        activePhotoExportProfile = { ...DESTINATION_PROFILES[destination] };
+        profileFieldsContainer.hidden = false;
+        syncProfile();
+        scheduleCurrentExport();
+      });
+      profileActions.append(button);
+    }
+    const clearProfile = document.createElement("button");
+    clearProfile.type = "button";
+    clearProfile.textContent = "Use current crop";
+    clearProfile.addEventListener("click", () => {
+      activePhotoExportProfile = undefined;
+      profileFieldsContainer.hidden = true;
+      scheduleCurrentExport();
+    });
+    profileActions.append(clearProfile);
+    profileFieldsContainer.hidden = true;
+    exportControls.append(profileNote, profileActions, profileFieldsContainer);
 
     const parameterLabels: Readonly<Record<keyof PhotoStyle, string>> = {
       exposure: "Exposure",
@@ -413,6 +556,8 @@ async function setupPhotoEditor(
           );
         }
       }
+      filmControls.hidden = !activePhotoSettings.film;
+      for (const [key, slider] of filmInputs) slider.value = String(activePhotoSettings.film?.[key] ?? 0);
       updatePresetStatus();
     };
 
@@ -511,6 +656,7 @@ async function setupPhotoEditor(
 
     resetAll.addEventListener("click", () => {
       activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
+      lookSelect.value = "custom";
       syncTuneControls();
       scheduleCurrentExport();
       setStatus("Session adjustments reset to the saved default.");
@@ -844,6 +990,7 @@ async function setupPhotoEditor(
 
     syncCropControls();
     syncTuneControls();
+    installPhotoExport(session, session.id);
 
     const setComparison = (active: boolean): void => {
       comparingOriginal = active;
@@ -1033,8 +1180,7 @@ async function setupVideoEditor(
       canvas.height = geometryCanvas.height;
       renderer.setSource(geometryCanvas, geometryCanvas.width, geometryCanvas.height);
       if (!renderer.render({
-        style: activePhotoSettings.style,
-        strength: activePhotoSettings.strength,
+        ...activePhotoSettings,
         comparingOriginal,
       })) {
         setStatus("The video preview could not be rendered.", true);
@@ -1436,7 +1582,8 @@ function showSession(session: {
   activeVideoAdapter = null;
 
   if (session.type.startsWith("image/")) {
-    installPhotoExport(session, session.id);
+    activePhotoExportProfile = undefined;
+    exportManager = new ExportManager();
     void setupPhotoEditor(session);
   } else {
     exportManager = new ExportManager();

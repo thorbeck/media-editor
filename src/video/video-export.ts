@@ -227,8 +227,7 @@ export async function exportVideoToMp4(
             geometryCanvas.height,
           );
           if (!renderer?.render({
-            style: options.style.style,
-            strength: options.style.strength,
+            ...options.style,
             comparingOriginal: false,
           })) {
             throw new GpuRendererError("The styled video frame could not be rendered.");
