@@ -3,6 +3,8 @@ import {
   clampStyleSettings,
   clonePhotoStyleSettings,
   createDefaultStyleSettings,
+  FILM_PRESETS,
+  FILM_RANGES,
   NEUTRAL_PHOTO_STYLE,
   serializePhotoStyleSettings,
 } from "../../../src/photo/style-config";
@@ -92,6 +94,32 @@ describe("photo style configuration", () => {
     clone.style.contrast = 0.5;
 
     expect(original.style.contrast).not.toBe(clone.style.contrast);
+  });
+
+  test("film presets are independent, serializable and survive saved-default normalization", () => {
+    for (const preset of Object.values(FILM_PRESETS)) {
+      const settings = clonePhotoStyleSettings(preset.settings);
+      expect(settings.film).toBeDefined();
+      expect(normalizeStoredPreset({ version: PRESET_VERSION, settings })).toEqual(settings);
+      expect(JSON.parse(serializePhotoStyleSettings(settings))).toEqual(settings);
+      for (const key of Object.keys(FILM_RANGES) as (keyof typeof FILM_RANGES)[]) {
+        expect(settings.film![key]).toBeGreaterThanOrEqual(FILM_RANGES[key][0]);
+        expect(settings.film![key]).toBeLessThanOrEqual(FILM_RANGES[key][1]);
+      }
+      settings.film!.grain = 0;
+      expect(preset.settings.film!.grain).toBeGreaterThan(0);
+    }
+  });
+
+  test("normalizes malformed optional film values without changing old defaults", () => {
+    const old = createDefaultStyleSettings();
+    expect(normalizeStoredPreset({ version: PRESET_VERSION, settings: old })).toEqual(old);
+    const settings = normalizeStoredPreset({
+      version: PRESET_VERSION,
+      settings: { ...old, film: { grain: 99, fade: "bad" } },
+    });
+    expect(settings.film?.grain).toBe(FILM_RANGES.grain[1]);
+    expect(settings.film?.fade).toBe(0);
   });
 
   test("preset normalization supplies missing values and clamps malformed numbers", () => {

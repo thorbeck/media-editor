@@ -1,5 +1,6 @@
 import { fitWithin, GpuRendererError, WebGlPhotoRenderer } from "./photo-renderer";
 import type { PhotoStyleSettings } from "./style-config";
+import { getExportLayout, type PhotoExportProfile } from "./export-profile";
 import {
   createPhotoGeometry,
   drawPhotoGeometryToCanvas,
@@ -38,6 +39,7 @@ export async function renderPhotoToBlob(
   blob: Blob,
   settings: PhotoStyleSettings,
   geometry: PhotoGeometry = createPhotoGeometry(),
+  profile?: PhotoExportProfile,
 ): Promise<Blob> {
   const decoded = await decodePhoto(blob);
   const sourceSize = { width: decoded.width, height: decoded.height };
@@ -65,25 +67,36 @@ export async function renderPhotoToBlob(
       "The browser could not prepare the selected photo region.",
     );
   }
+  let renderSource = sourceCanvas;
+  if (profile) {
+    const layout = getExportLayout(sourceCanvas, profile);
+    renderSource = document.createElement("canvas");
+    renderSource.width = layout.size.width;
+    renderSource.height = layout.size.height;
+    const context = renderSource.getContext("2d");
+    if (!context) throw new GpuRendererError("The browser could not prepare the export crop.");
+    context.drawImage(sourceCanvas, layout.crop.x, layout.crop.y, layout.crop.width, layout.crop.height,
+      0, 0, layout.size.width, layout.size.height);
+  }
   const canvas = document.createElement("canvas");
-  canvas.width = sourceCanvas.width;
-  canvas.height = sourceCanvas.height;
+  canvas.width = renderSource.width;
+  canvas.height = renderSource.height;
 
   const renderer = new WebGlPhotoRenderer(canvas);
   try {
     const maximumTextureSize = renderer.getMaximumTextureSize();
     const fitted = fitWithin(
-      sourceCanvas.width,
-      sourceCanvas.height,
+      renderSource.width,
+      renderSource.height,
       maximumTextureSize,
     );
-    if (fitted.width !== sourceCanvas.width || fitted.height !== sourceCanvas.height) {
+    if (fitted.width !== renderSource.width || fitted.height !== renderSource.height) {
       throw new GpuRendererError(
         `This GPU supports textures up to ${maximumTextureSize}px. The photo is too large for full-resolution export.`,
       );
     }
-    renderer.setSource(sourceCanvas, sourceCanvas.width, sourceCanvas.height);
-    if (!renderer.render({ style: settings.style, strength: settings.strength })) {
+    renderer.setSource(renderSource, renderSource.width, renderSource.height);
+    if (!renderer.render({ ...settings, sharpening: profile?.sharpening })) {
       throw new GpuRendererError("The styled export could not be rendered.");
     }
   } finally {
@@ -100,7 +113,7 @@ export async function renderPhotoToBlob(
         }
       },
       "image/jpeg",
-      0.92,
+      profile?.quality ?? 0.92,
     );
   });
 }

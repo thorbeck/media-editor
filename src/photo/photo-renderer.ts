@@ -1,4 +1,4 @@
-import type { PhotoStyle } from "./style-config";
+import type { FilmSettings, PhotoStyle } from "./style-config";
 
 const VERTEX_SHADER = `#version 300 es
 in vec2 a_position;
@@ -32,6 +32,9 @@ uniform sampler2D u_blur;
 uniform vec4 u_style;
 uniform vec4 u_detailWarming;
 uniform float u_strength;
+uniform vec4 u_film;
+uniform vec2 u_filmDetail;
+uniform float u_sharpen;
 
 vec3 linearize(vec3 srgb) {
   bvec3 low = lessThanEqual(srgb, vec3(0.04045));
@@ -83,10 +86,19 @@ void main() {
   vec3 detail = original - blurred;
   result += detail * localContrast * 0.30;
 
+  result += u_film.x * (1.0 - smoothstep(0.0, 0.35, luminance));
+  result -= u_film.y * smoothstep(0.35, 1.0, luminance) * max(result - 0.35, 0.0);
+  result += vec3(u_film.z, 0.0, -u_film.z) * shadowMask;
+  result += vec3(u_film.w, u_film.w * 0.35, -u_film.w) * highlightMask;
+  float glow = smoothstep(0.55, 1.0, dot(blurred, vec3(0.2126, 0.7152, 0.0722)));
+  result += vec3(1.0, 0.25, 0.1) * glow * u_filmDetail.y;
+  float noise = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+  result += noise * u_filmDetail.x * (0.35 + 0.65 * (1.0 - abs(2.0 * luminance - 1.0)));
   result = clamp(result, 0.0, 1.0);
   vec3 styledSrgb = delinearize(result);
   vec3 originalSrgb = texture(u_original, v_uv).rgb;
   vec3 blended = mix(originalSrgb, styledSrgb, u_strength);
+  blended += (texture(u_original, v_uv).rgb - texture(u_blur, v_uv).rgb) * u_sharpen;
   outColor = vec4(clamp(blended, 0.0, 1.0), 1.0);
 }`;
 
@@ -96,6 +108,8 @@ export interface PhotoRenderOptions {
   style: PhotoStyle;
   strength: number;
   comparingOriginal?: boolean;
+  film?: FilmSettings;
+  sharpening?: number;
 }
 
 export function fitWithin(
@@ -208,6 +222,7 @@ export class WebGlPhotoRenderer {
     this.source = source;
     this.sourceWidth = width;
     this.sourceHeight = height;
+    if (this.originalTexture) gl.deleteTexture(this.originalTexture);
     this.originalTexture = this.createTexture(gl.TEXTURE0, source);
   }
 
@@ -325,6 +340,12 @@ export class WebGlPhotoRenderer {
       gl.getUniformLocation(styleProgram, "u_strength"),
       options.comparingOriginal ? 0 : options.strength / 100,
     );
+    const film = options.film;
+    gl.uniform4f(gl.getUniformLocation(styleProgram, "u_film"),
+      film?.fade ?? 0, film?.rolloff ?? 0, film?.shadowTint ?? 0, film?.highlightTint ?? 0);
+    gl.uniform2f(gl.getUniformLocation(styleProgram, "u_filmDetail"),
+      film?.grain ?? 0, film?.halation ?? 0);
+    gl.uniform1f(gl.getUniformLocation(styleProgram, "u_sharpen"), options.sharpening ?? 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     return gl.getError() === gl.NO_ERROR;
   }
