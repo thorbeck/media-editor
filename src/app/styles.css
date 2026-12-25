@@ -316,6 +316,10 @@ label {
   align-items: center;
 }
 
+.crop-grid[hidden] {
+  display: none;
+}
+
 .crop-grid label {
   display: grid;
   grid-template-columns: 1fr;

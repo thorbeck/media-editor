@@ -475,7 +475,8 @@ async function setupPhotoEditor(
           field.value = String(activePhotoExportProfile[key]);
           continue;
         }
-        activePhotoExportProfile[key] = Math.min(max, Math.max(min, field.valueAsNumber));
+        const value = key === "width" || key === "height" ? Math.round(field.valueAsNumber) : field.valueAsNumber;
+        activePhotoExportProfile[key] = Math.min(max, Math.max(min, value));
         field.value = String(activePhotoExportProfile[key]);
       }
       scheduleCurrentExport();
