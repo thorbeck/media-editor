@@ -1,13 +1,14 @@
 import "./styles.css";
-import { EmblaButton, embla } from "@thorbeck/embla";
+import { EditorWorkspace } from "./editor-workspace";
 import {
   cleanupAbandonedSessions,
   discardSession,
   getSession,
+  type MediaSession,
 } from "../core/media-session-store";
 import { importMediaFile, parseSessionId, storageErrorMessage } from "../core/media-import";
 import { ExportManager, type ExportSource } from "../core/export-manager";
-import { GpuRendererError, WebGlPhotoRenderer } from "../photo/photo-renderer";
+import { WebGlPhotoRenderer } from "../photo/photo-renderer";
 import { decodePhoto, renderPhotoToBlob } from "../photo/photo-export";
 import {
   clonePhotoStyleSettings,
@@ -42,20 +43,20 @@ import {
 } from "../video/video-session-adapter";
 import { exportVideoToMp4 } from "../video/video-export";
 
-embla.register(EmblaButton);
-
-const input = document.querySelector<HTMLInputElement>("#media-input");
-const status = document.querySelector<HTMLElement>("#import-status");
-const editor = document.querySelector<HTMLElement>("#editor-region");
-const discardButton = document.querySelector<HTMLElement>("#discard-media");
-const shareButton = document.querySelector<HTMLElement>("#share-media");
-const saveButton = document.querySelector<HTMLElement>("#save-media");
-const cancelExportButton = document.querySelector<HTMLElement>("#cancel-export");
+const workspace = new EditorWorkspace();
+const input = document.querySelector<HTMLInputElement>("#media-input")!;
+const chooseButton = document.querySelector<HTMLButtonElement>("#choose-media")!;
+const replaceButton = document.querySelector<HTMLButtonElement>("#replace-media")!;
+const discardButton = document.querySelector<HTMLButtonElement>("#discard-media")!;
+const shareButton = document.querySelector<HTMLButtonElement>("#share-media")!;
+const cancelExportButton = document.querySelector<HTMLButtonElement>("#cancel-export")!;
+const retryExportButton = document.querySelector<HTMLButtonElement>("#retry-export")!;
 
 let activeSessionId: string | null = null;
-let activeObjectUrl: string | null = null;
-const temporaryDownloadUrls = new Set<string>();
 let exportManager = new ExportManager();
+let retryExport: (() => void) | null = null;
+let changingSession = false;
+let sharing = false;
 let activePhotoSettings = createDefaultStyleSettings();
 let activeSavedPhotoSettings = createDefaultStyleSettings();
 let activePhotoRenderer: WebGlPhotoRenderer | null = null;
@@ -68,66 +69,56 @@ let cropEditSnapshot = createPhotoGeometry();
 let autoAlignUndoGeometry = createPhotoGeometry();
 let autoAlignApplied = false;
 
-function setControlDisabled(control: HTMLElement | null, disabled: boolean): void {
-  if (!control) {
-    return;
-  }
-  if (control instanceof HTMLButtonElement) {
-    control.disabled = disabled;
-    return;
-  }
-  control.toggleAttribute("disabled", disabled);
-}
-
 function setStatus(message: string, isError = false): void {
-  if (!status) {
-    return;
-  }
+  const selector = activeSessionId ? "#workspace-status" : "#import-status";
+  const status = document.querySelector<HTMLElement>(selector)!;
   status.textContent = message;
   status.dataset.kind = isError ? "error" : "status";
 }
 
-function releaseActiveObjectUrl(): void {
-  if (activeObjectUrl) {
-    URL.revokeObjectURL(activeObjectUrl);
-    activeObjectUrl = null;
-  }
-}
-
-function releaseTemporaryDownloadUrls(): void {
-  for (const url of temporaryDownloadUrls) {
-    URL.revokeObjectURL(url);
-  }
-  temporaryDownloadUrls.clear();
-}
-
-function isShareApiAvailable(): boolean {
-  return typeof navigator.share === "function";
-}
-
 function updateActionButtons(): void {
-  const exportState = exportManager.getState();
-  const canSave = exportState.preparedFile !== null && exportState.phase !== "preparing";
-  const canShareNow =
-    isShareApiAvailable() &&
-    exportState.phase === "ready" &&
-    exportState.preparedFile !== null;
-
-  if (shareButton) {
-    shareButton.hidden = !isShareApiAvailable();
-    setControlDisabled(shareButton, !canShareNow);
-  }
-  if (saveButton) {
-    setControlDisabled(saveButton, !canSave);
-  }
-  if (cancelExportButton) {
-    cancelExportButton.hidden = exportState.phase !== "preparing";
-  }
+  const state = exportManager.getState();
+  shareButton.disabled = changingSession || sharing ||
+    state.phase !== "ready" || !state.preparedFile || typeof navigator.share !== "function";
+  cancelExportButton.hidden = state.phase !== "preparing";
+  retryExportButton.hidden = !retryExport || (state.phase !== "idle" && state.phase !== "error");
+  chooseButton.disabled = changingSession;
+  replaceButton.disabled = changingSession || sharing;
+  discardButton.disabled = changingSession || sharing;
 }
 
-function invalidatePreparedExport(): void {
-  exportManager.invalidate();
+function schedulePreparedExport(session: MediaSession, readyMessage = "Ready to share."): void {
+  const manager = exportManager;
+  const returnFocus = document.activeElement === retryExportButton;
+  setStatus("Preparing to share...");
+  manager.schedule(
+    createExportSource(session),
+    250,
+    (state) => {
+      if (manager !== exportManager) return;
+      const returnFocus = document.activeElement === cancelExportButton;
+      updateActionButtons();
+      if (state.phase === "ready" && state.preparedFile) {
+        if (canSharePreparedFile(state.preparedFile)) {
+          setStatus(readyMessage);
+        } else {
+          setStatus("This browser cannot share this file. Open snapshift in Android Chrome to share.", true);
+        }
+      } else if (state.phase === "error") {
+        setStatus(state.errorMessage ?? "Export failed. Try again.", true);
+      }
+      if (returnFocus) {
+        if (!retryExportButton.hidden) retryExportButton.focus();
+        else if (!shareButton.disabled) shareButton.focus();
+        else workspace.name.focus();
+      }
+    },
+    (progress) => {
+      if (manager === exportManager) setStatus("Encoding MP4: " + Math.round(progress * 100) + "%");
+    },
+  );
   updateActionButtons();
+  if (returnFocus) cancelExportButton.focus();
 }
 
 function createExportSource(session: {
@@ -156,46 +147,8 @@ function createStyledPhotoFile(
   });
 }
 
-function installPhotoExport(source: {
-  blob: Blob;
-  name: string;
-  type: string;
-  lastModified?: number;
-}, sessionId: string): void {
-  exportManager = new ExportManager(async (exportSource) => {
-    const settings = clonePhotoStyleSettings(activePhotoSettings);
-    const profile = activePhotoExportProfile ? { ...activePhotoExportProfile } : undefined;
-    const styledBlob = await renderPhotoToBlob(
-      exportSource.blob,
-      settings,
-      clonePhotoGeometry(activePhotoGeometry),
-      profile,
-    );
-    if (activeSessionId !== sessionId) {
-      throw new GpuRendererError("The media session changed.");
-    }
-    return createStyledPhotoFile(exportSource, styledBlob);
-  });
-  exportManager.schedule(
-    createExportSource(source),
-    250,
-    (state) => {
-      if (activeSessionId !== sessionId) {
-        return;
-      }
-      updateActionButtons();
-      if (state.phase === "ready") {
-        setStatus("Export is ready. Share or save the latest photo.");
-      } else if (state.phase === "error") {
-        setStatus(state.errorMessage ?? "The photo could not be exported.", true);
-      }
-    },
-  );
-  updateActionButtons();
-}
-
 function canSharePreparedFile(file: File): boolean {
-  if (!isShareApiAvailable()) {
+  if (typeof navigator.share !== "function") {
     return false;
   }
   if (typeof navigator.canShare !== "function") {
@@ -208,35 +161,7 @@ function canSharePreparedFile(file: File): boolean {
   }
 }
 
-function downloadPreparedFile(file: File): void {
-  const objectUrl = URL.createObjectURL(file);
-  temporaryDownloadUrls.add(objectUrl);
-  const link = document.createElement("a");
-  link.href = objectUrl;
-  link.download = file.name;
-  link.rel = "noopener";
-  link.style.display = "none";
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => {
-    URL.revokeObjectURL(objectUrl);
-    temporaryDownloadUrls.delete(objectUrl);
-  }, 0);
-}
-
-async function setupPhotoEditor(
-  session: {
-    id: string;
-    blob: Blob;
-    name: string;
-    type: string;
-    lastModified?: number;
-  },
-): Promise<void> {
-  if (!editor) {
-    return;
-  }
+async function setupPhotoEditor(session: MediaSession): Promise<void> {
   const presetLoad = await presetLoadPromise;
   if (activeSessionId !== session.id) {
     return;
@@ -261,40 +186,15 @@ async function setupPhotoEditor(
   canvas.className = "photo-preview";
   canvas.setAttribute("aria-label", `Styled preview of ${session.name}`);
 
-  const controls = document.createElement("div");
-  controls.className = "preview-controls";
-
   const compareButton = document.createElement("button");
   compareButton.type = "button";
   compareButton.className = "compare-original";
   compareButton.textContent = "Hold to see original";
   compareButton.setAttribute("aria-pressed", "false");
 
-  const tunePanel = document.createElement("details");
-  tunePanel.className = "tune-panel";
-  const tuneSummary = document.createElement("summary");
-  tuneSummary.textContent = "Tune";
-  const tuneControls = document.createElement("div");
-  tuneControls.className = "tune-controls";
-  tunePanel.append(tuneSummary, tuneControls);
-
-  const cropPanel = document.createElement("details");
-  cropPanel.className = "crop-panel";
-  const cropSummary = document.createElement("summary");
-  cropSummary.textContent = "Crop";
-  const cropControls = document.createElement("div");
-  cropControls.className = "crop-controls";
-  cropPanel.append(cropSummary, cropControls);
-
-  const exportPanel = document.createElement("details");
-  exportPanel.className = "crop-panel";
-  const exportSummary = document.createElement("summary");
-  exportSummary.textContent = "Destination export";
-  const exportControls = document.createElement("div");
-  exportControls.className = "crop-controls";
-  exportPanel.append(exportSummary, exportControls);
-  controls.append(compareButton, cropPanel, tunePanel, exportPanel);
-  editor.replaceChildren(canvas, controls);
+  const { crop: cropControls, tune: tuneControls } = workspace;
+  tuneControls.append(compareButton);
+  const exportControls = workspace.destination;
 
   try {
     const decoded = await decodePhoto(session.blob);
@@ -351,31 +251,19 @@ async function setupPhotoEditor(
 
     renderPreview();
 
-    const scheduleCurrentExport = (): void => {
-      exportManager.invalidate();
-      renderPreview();
-      const source = {
-        blob: session.blob,
-        name: session.name,
-        type: session.type,
-        lastModified: session.lastModified ?? Date.now(),
-      };
-      exportManager.schedule(
-        createExportSource(source),
-        250,
-        (state) => {
-          if (activeSessionId !== session.id) {
-            return;
-          }
-          updateActionButtons();
-          if (state.phase === "ready") {
-            setStatus("Export is ready. Share or save the latest photo.");
-          } else if (state.phase === "error") {
-            setStatus(state.errorMessage ?? "The photo could not be exported.", true);
-          }
-        },
+    exportManager = new ExportManager(async (source) => {
+      const styledBlob = await renderPhotoToBlob(
+        source.blob,
+        clonePhotoStyleSettings(activePhotoSettings),
+        clonePhotoGeometry(workspace.cropping ? cropEditSnapshot : activePhotoGeometry),
+        activePhotoExportProfile ? { ...activePhotoExportProfile } : undefined,
       );
-      updateActionButtons();
+      return createStyledPhotoFile(source, styledBlob);
+    });
+    retryExport = () => schedulePreparedExport(session);
+    const scheduleCurrentExport = (): void => {
+      renderPreview();
+      schedulePreparedExport(session);
     };
 
     const lookLabel = document.createElement("label");
@@ -427,7 +315,7 @@ async function setupPhotoEditor(
     });
 
     const profileNote = document.createElement("p");
-    profileNote.textContent = "Prepare a centered crop for a destination, then use Share or Save. The share sheet chooses the receiving app.";
+    profileNote.textContent = "Prepare a centered crop for sharing. Choose the receiving app in the share sheet.";
     const profileAspect = document.createElement("select");
     profileAspect.setAttribute("aria-label", "Export aspect ratio");
     for (const value of ["current", "1:1", "4:5", "9:16", "16:9"]) {
@@ -651,7 +539,8 @@ async function setupPhotoEditor(
     const presetStatus = document.createElement("p");
     presetStatus.className = "preset-status";
     presetStatus.setAttribute("aria-live", "polite");
-    presetActions.append(resetAll, savePreset);
+    presetActions.append(resetAll);
+    workspace.presetPreferences.append(savePreset);
     tuneControls.append(presetActions, presetStatus);
 
     resetAll.addEventListener("click", () => {
@@ -788,19 +677,6 @@ async function setupPhotoEditor(
     const zoomLabel = document.createElement("label");
     zoomLabel.htmlFor = zoomInput.id = "photo-crop-zoom";
     zoomLabel.textContent = "Zoom";
-    const autoAlignSetting = document.createElement("label");
-    autoAlignSetting.className = "auto-align-setting";
-    const autoAlignSettingInput = document.createElement("input");
-    autoAlignSettingInput.type = "checkbox";
-    autoAlignSettingInput.checked = isAutoAlignEnabled();
-    autoAlignSettingInput.setAttribute(
-      "aria-label",
-      "Enable automatic photo alignment",
-    );
-    autoAlignSetting.append(
-      autoAlignSettingInput,
-      document.createTextNode(" Auto align on photo import"),
-    );
     straightLabel.append(straighteningInput, straighteningOutput);
     zoomLabel.append(zoomInput, zoomOutput);
     cropGrid.append(
@@ -812,7 +688,7 @@ async function setupPhotoEditor(
       positionRow,
       cropActions,
     );
-    cropControls.append(autoAlignSetting, cropGrid);
+    cropControls.append(cropGrid);
 
     const syncCropControls = (): void => {
       aspectSelect.value = activePhotoGeometry.aspect;
@@ -824,21 +700,21 @@ async function setupPhotoEditor(
       undoAutoAlign.disabled = !autoAlignApplied;
     };
 
-    autoAlignSettingInput.addEventListener("change", () => {
-      setAutoAlignEnabled(autoAlignSettingInput.checked);
-      setStatus(
-        autoAlignSettingInput.checked
-          ? "Automatic photo alignment enabled."
-          : "Automatic photo alignment disabled.",
-      );
-    });
-
-    cropPanel.addEventListener("toggle", () => {
-      if (cropPanel.open) {
-        cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
-        syncCropControls();
-      }
-    });
+    let alignmentRevision = 0;
+    let alignmentSnapshot = { geometry: autoAlignUndoGeometry, applied: autoAlignApplied };
+    const onCropOpen = (): void => {
+      cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
+      alignmentSnapshot = { geometry: autoAlignUndoGeometry, applied: autoAlignApplied };
+      syncCropControls();
+    };
+    const onCropCancel = (): void => {
+      alignmentRevision++;
+      activePhotoGeometry = clonePhotoGeometry(cropEditSnapshot);
+      autoAlignUndoGeometry = alignmentSnapshot.geometry;
+      autoAlignApplied = alignmentSnapshot.applied;
+      syncCropControls();
+      renderPreview();
+    };
 
     aspectSelect.addEventListener("change", () => {
       activePhotoGeometry = setCropAspect(
@@ -881,14 +757,14 @@ async function setupPhotoEditor(
       autoAlignApplied = false;
       syncCropControls();
       renderPreview();
-      scheduleCurrentExport();
       setStatus("Geometry reset to the oriented source.");
     });
     autoAlign.addEventListener("click", async () => {
+      const revision = ++alignmentRevision;
       autoAlign.disabled = true;
       try {
         const tilt = await analyzeOrientedPhotoTilt(decoded.image);
-        if (activeSessionId !== session.id) {
+        if (activeSessionId !== session.id || revision !== alignmentRevision || !workspace.cropping) {
           return;
         }
         if (!tilt.applied) {
@@ -899,16 +775,16 @@ async function setupPhotoEditor(
         }
         autoAlignUndoGeometry = clonePhotoGeometry(activePhotoGeometry);
         activePhotoGeometry.straighteningDegrees = tilt.angle;
-        cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
         autoAlignApplied = true;
         syncCropControls();
         renderPreview();
-        scheduleCurrentExport();
         setStatus(
           `Auto align applied (${tilt.angle.toFixed(1)}°, ${(tilt.confidence * 100).toFixed(0)}% confidence).`,
         );
       } catch {
-        setStatus("The photo could not be analyzed for alignment.", true);
+        if (activeSessionId === session.id && revision === alignmentRevision) {
+          setStatus("The photo could not be analyzed for alignment.", true);
+        }
       } finally {
         autoAlign.disabled = false;
       }
@@ -918,31 +794,22 @@ async function setupPhotoEditor(
         return;
       }
       activePhotoGeometry = clonePhotoGeometry(autoAlignUndoGeometry);
-      cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
       autoAlignApplied = false;
       syncCropControls();
       renderPreview();
-      scheduleCurrentExport();
       setStatus("Automatic alignment undone.");
     });
-    cancelGeometry.addEventListener("click", () => {
-      activePhotoGeometry = clonePhotoGeometry(cropEditSnapshot);
-      syncCropControls();
-      renderPreview();
-      cropPanel.open = false;
-      setStatus("Crop changes cancelled.");
-    });
+    cancelGeometry.addEventListener("click", () => workspace.closeCrop());
     applyGeometry.addEventListener("click", () => {
-      cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
-      cropPanel.open = false;
+      alignmentRevision++;
+      workspace.closeCrop(true);
       scheduleCurrentExport();
-      setStatus("Crop geometry applied.");
     });
 
     const pointerPositions = new Map<number, { x: number; y: number }>();
     let pinchDistance = 0;
     canvas.addEventListener("pointerdown", (event) => {
-      if (!cropPanel.open) {
+      if (!workspace.cropping) {
         return;
       }
       canvas.setPointerCapture(event.pointerId);
@@ -953,7 +820,7 @@ async function setupPhotoEditor(
       }
     });
     canvas.addEventListener("pointermove", (event) => {
-      if (!cropPanel.open || !pointerPositions.has(event.pointerId)) {
+      if (!workspace.cropping || !pointerPositions.has(event.pointerId)) {
         return;
       }
       const previous = pointerPositions.get(event.pointerId);
@@ -975,8 +842,9 @@ async function setupPhotoEditor(
         }
       } else {
         const bounds = canvas.getBoundingClientRect();
-        activePhotoGeometry.crop.x += (event.clientX - previous.x) / bounds.width;
-        activePhotoGeometry.crop.y += (event.clientY - previous.y) / bounds.height;
+        const scale = Math.min(bounds.width / canvas.width, bounds.height / canvas.height);
+        activePhotoGeometry.crop.x += (event.clientX - previous.x) / (canvas.width * scale);
+        activePhotoGeometry.crop.y += (event.clientY - previous.y) / (canvas.height * scale);
         syncCropControls();
         renderPreview();
       }
@@ -987,10 +855,12 @@ async function setupPhotoEditor(
     };
     canvas.addEventListener("pointerup", releasePointer);
     canvas.addEventListener("pointercancel", releasePointer);
+    canvas.addEventListener("lostpointercapture", releasePointer);
 
     syncCropControls();
     syncTuneControls();
-    installPhotoExport(session, session.id);
+    workspace.mount({ preview: canvas, onCropOpen, onCropCancel });
+    retryExport();
 
     const setComparison = (active: boolean): void => {
       comparingOriginal = active;
@@ -1041,18 +911,7 @@ async function setupPhotoEditor(
   }
 }
 
-async function setupVideoEditor(
-  session: {
-    id: string;
-    blob: Blob;
-    name: string;
-    type: string;
-    lastModified?: number;
-  },
-): Promise<void> {
-  if (!editor) {
-    return;
-  }
+async function setupVideoEditor(session: MediaSession): Promise<void> {
   const presetLoad = await presetLoadPromise;
   if (activeSessionId !== session.id) {
     return;
@@ -1080,68 +939,31 @@ async function setupVideoEditor(
   adapter.video.className = "video-playback";
   adapter.video.setAttribute("aria-label", `Local playback of ${session.name}`);
 
-  const controls = document.createElement("div");
-  controls.className = "preview-controls";
   const compareButton = document.createElement("button");
   compareButton.type = "button";
   compareButton.className = "compare-original";
   compareButton.textContent = "Hold to see original";
   compareButton.setAttribute("aria-pressed", "false");
 
-  const tunePanel = document.createElement("details");
-  tunePanel.className = "tune-panel";
-  const tuneSummary = document.createElement("summary");
-  tuneSummary.textContent = "Tune";
-  const tuneControls = document.createElement("div");
-  tuneControls.className = "tune-controls";
-  tunePanel.append(tuneSummary, tuneControls);
-
-  const cropPanel = document.createElement("details");
-  cropPanel.className = "crop-panel";
-  const cropSummary = document.createElement("summary");
-  cropSummary.textContent = "Crop";
-  const cropControls = document.createElement("div");
-  cropControls.className = "crop-controls";
-  cropPanel.append(cropSummary, cropControls);
-  controls.append(compareButton, cropPanel, tunePanel);
-  editor.replaceChildren(canvas, adapter.video, controls);
+  const { crop: cropControls, tune: tuneControls } = workspace;
+  tuneControls.append(compareButton);
 
   exportManager = new ExportManager(async (exportSource, signal, onProgress) =>
     exportVideoToMp4(
       exportSource,
       {
         style: clonePhotoStyleSettings(activePhotoSettings),
-        geometry: clonePhotoGeometry(activePhotoGeometry),
+        geometry: clonePhotoGeometry(workspace.cropping ? cropEditSnapshot : activePhotoGeometry),
         onProgress,
       },
       signal,
     ),
   );
 
+  const videoWarning = detectVideoDynamicRangeWarning(session.name, session.type);
   const scheduleVideoExport = (): void => {
-    exportManager.invalidate();
-    exportManager.schedule(
-      createExportSource(session),
-      250,
-      (state) => {
-        if (activeSessionId !== session.id) {
-          return;
-        }
-        updateActionButtons();
-        if (state.phase === "ready") {
-          setStatus("MP4 export is ready. Share or save the latest video.");
-        } else if (state.phase === "error") {
-          setStatus(state.errorMessage ?? "The video could not be exported.", true);
-        }
-      },
-        (progress) => {
-          setStatus(`Encoding MP4: ${Math.round(progress * 100)}%`);
-          updateActionButtons();
-        },
-    );
-    updateActionButtons();
+    schedulePreparedExport(session, videoWarning ? "Ready to share. " + videoWarning : undefined);
   };
-  updateActionButtons();
 
   try {
     await adapter.waitForReady();
@@ -1154,7 +976,7 @@ async function setupVideoEditor(
       setStatus(error instanceof Error ? error.message : "The video could not be decoded.", true);
     }
     adapter.dispose();
-    activeVideoAdapter = null;
+    if (activeVideoAdapter === adapter) activeVideoAdapter = null;
     return;
   }
 
@@ -1327,7 +1149,8 @@ async function setupVideoEditor(
   savePreset.type = "button";
   savePreset.className = "save-default";
   savePreset.textContent = "Save as default";
-  presetActions.append(resetAll, savePreset);
+  presetActions.append(resetAll);
+  workspace.presetPreferences.append(savePreset);
   tuneControls.append(presetActions, presetStatus);
 
   resetAll.addEventListener("click", () => {
@@ -1455,12 +1278,15 @@ async function setupVideoEditor(
     zoomOutput.textContent = `${Math.round(activePhotoGeometry.crop.scale * 100)}%`;
   };
 
-  cropPanel.addEventListener("toggle", () => {
-    if (cropPanel.open) {
-      cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
-      syncCropControls();
-    }
-  });
+  const onCropOpen = (): void => {
+    cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
+    syncCropControls();
+  };
+  const onCropCancel = (): void => {
+    activePhotoGeometry = clonePhotoGeometry(cropEditSnapshot);
+    syncCropControls();
+    renderPreview();
+  };
   aspectSelect.addEventListener("change", () => {
     activePhotoGeometry = setCropAspect(
       activePhotoGeometry,
@@ -1468,7 +1294,6 @@ async function setupVideoEditor(
     );
     syncCropControls();
     renderPreview();
-    scheduleVideoExport();
   });
   straighteningInput.addEventListener("input", () => {
     activePhotoGeometry.straighteningDegrees = clampStraightening(
@@ -1476,44 +1301,31 @@ async function setupVideoEditor(
     );
     syncCropControls();
     renderPreview();
-    scheduleVideoExport();
   });
   zoomInput.addEventListener("input", () => {
     activePhotoGeometry.crop.scale = zoomInput.valueAsNumber;
     syncCropControls();
     renderPreview();
-    scheduleVideoExport();
   });
   rotateLeft.addEventListener("click", () => {
     activePhotoGeometry = rotatePhotoGeometry(activePhotoGeometry, false);
     syncCropControls();
     renderPreview();
-    scheduleVideoExport();
   });
   rotateRight.addEventListener("click", () => {
     activePhotoGeometry = rotatePhotoGeometry(activePhotoGeometry, true);
     syncCropControls();
     renderPreview();
-    scheduleVideoExport();
   });
   resetGeometry.addEventListener("click", () => {
     activePhotoGeometry = createPhotoGeometry();
     syncCropControls();
     renderPreview();
-    scheduleVideoExport();
   });
-  cancelGeometry.addEventListener("click", () => {
-    activePhotoGeometry = clonePhotoGeometry(cropEditSnapshot);
-    syncCropControls();
-    renderPreview();
-    cropPanel.open = false;
-    scheduleVideoExport();
-  });
+  cancelGeometry.addEventListener("click", () => workspace.closeCrop());
   applyGeometry.addEventListener("click", () => {
-    cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
-    cropPanel.open = false;
+    workspace.closeCrop(true);
     scheduleVideoExport();
-    setStatus("Video geometry applied.");
   });
 
   const setComparison = (active: boolean): void => {
@@ -1554,46 +1366,34 @@ async function setupVideoEditor(
   syncCropControls();
   syncTuneControls();
   renderPreview();
-  scheduleVideoExport();
-  const dynamicRangeWarning = detectVideoDynamicRangeWarning(session.name, session.type);
-  setStatus(dynamicRangeWarning ?? "Video preview uses SDR sRGB rendering.", false);
+  workspace.mount({ preview: canvas, playback: adapter.video, onCropOpen, onCropCancel });
+  retryExport = scheduleVideoExport;
+  retryExport();
 }
 
-function showSession(session: {
-  id: string;
-  blob: Blob;
-  name: string;
-  type: string;
-  lastModified?: number;
-}): void {
-  if (!editor) {
-    return;
-  }
-  activeSessionId = session.id;
-  invalidatePreparedExport();
-  releaseActiveObjectUrl();
-  if (session.type.startsWith("image/")) {
-    activeObjectUrl = URL.createObjectURL(session.blob);
-  }
-  editor.replaceChildren();
+function releaseSession(): void {
+  exportManager.invalidate();
+  exportManager = new ExportManager();
+  retryExport = null;
   activePhotoRenderer?.dispose();
   activePhotoRenderer = null;
   activeVideoAdapter?.dispose();
   activeVideoAdapter = null;
+}
 
-  if (session.type.startsWith("image/")) {
-    activePhotoExportProfile = undefined;
-    exportManager = new ExportManager();
-    void setupPhotoEditor(session);
-  } else {
-    exportManager = new ExportManager();
-    void setupVideoEditor(session);
-  }
-  if (discardButton) {
-    discardButton.hidden = false;
-  }
+function showSession(session: MediaSession): void {
+  releaseSession();
+  activeSessionId = session.id;
+  workspace.show(session.name);
+  setStatus("Loading media...");
   updateActionButtons();
-  history.replaceState(null, "", `${import.meta.env.BASE_URL}session/${session.id}`);
+  const setup = session.type.startsWith("image/") ? setupPhotoEditor : setupVideoEditor;
+  void setup(session).catch((error: unknown) => {
+    if (activeSessionId === session.id) {
+      setStatus(error instanceof Error ? error.message : "The media preview could not start.", true);
+    }
+  });
+  history.replaceState(null, "", import.meta.env.BASE_URL + "session/" + session.id);
 }
 
 async function restoreSession(): Promise<void> {
@@ -1601,6 +1401,9 @@ async function restoreSession(): Promise<void> {
   if (!id) {
     return;
   }
+  changingSession = true;
+  updateActionButtons();
+  setStatus("Restoring media...");
   try {
     const session = await getSession(id);
     if (!session) {
@@ -1616,117 +1419,98 @@ async function restoreSession(): Promise<void> {
     showSession(session);
   } catch (error) {
     setStatus(storageErrorMessage(error), true);
+  } finally {
+    changingSession = false;
+    updateActionButtons();
   }
 }
 
-input?.addEventListener("change", async () => {
+chooseButton.addEventListener("click", () => input.click());
+replaceButton.addEventListener("click", () => input.click());
+
+const autoAlignPreference = document.querySelector<HTMLInputElement>("#auto-align-import")!;
+autoAlignPreference.checked = isAutoAlignEnabled();
+autoAlignPreference.addEventListener("change", () => {
+  setAutoAlignEnabled(autoAlignPreference.checked);
+});
+
+input.addEventListener("change", async () => {
   const file = input.files?.item(0);
-  if (!file) {
-    return;
-  }
-  input.disabled = true;
+  if (!file || changingSession) return;
+  changingSession = true;
+  updateActionButtons();
   setStatus("Importing media...");
   try {
-    const session = await importMediaFile(file);
-    showSession(session);
+    showSession(await importMediaFile(file));
   } catch (error) {
     setStatus(storageErrorMessage(error), true);
   } finally {
-    input.disabled = false;
+    changingSession = false;
     input.value = "";
+    updateActionButtons();
   }
 });
 
-discardButton?.addEventListener("click", async () => {
-  if (!activeSessionId) {
-    return;
-  }
-  const id = activeSessionId;
-  setControlDisabled(discardButton, true);
+discardButton.addEventListener("click", async () => {
+  if (!activeSessionId || changingSession) return;
+  changingSession = true;
+  updateActionButtons();
   try {
-    await discardSession(id);
-    activeVideoAdapter?.dispose();
-    activeVideoAdapter = null;
-    activePhotoRenderer?.dispose();
-    activePhotoRenderer = null;
-    releaseActiveObjectUrl();
-    releaseTemporaryDownloadUrls();
-    invalidatePreparedExport();
+    await discardSession(activeSessionId);
+    releaseSession();
     activeSessionId = null;
-    if (editor) {
-      editor.replaceChildren();
-    }
-    discardButton.hidden = true;
-    if (shareButton) {
-      shareButton.hidden = !isShareApiAvailable();
-    }
+    workspace.hide();
     setStatus("Media session discarded.");
     history.replaceState(null, "", import.meta.env.BASE_URL);
   } catch (error) {
     setStatus(storageErrorMessage(error), true);
   } finally {
-    setControlDisabled(discardButton, false);
+    changingSession = false;
     updateActionButtons();
+    (activeSessionId ? discardButton : chooseButton).focus();
   }
 });
 
-cancelExportButton?.addEventListener("click", () => {
+cancelExportButton.addEventListener("click", () => {
   exportManager.cancel();
   updateActionButtons();
-  setStatus("Video export cancelled.");
+  setStatus("Export cancelled.");
+  retryExportButton.focus();
 });
+retryExportButton.addEventListener("click", () => retryExport?.());
 
-shareButton?.addEventListener("click", async () => {
-  const exportState = exportManager.getState();
-  if (exportState.phase !== "ready" || !exportState.preparedFile) {
-    return;
-  }
-  const preparedFile = exportState.preparedFile;
+shareButton.addEventListener("click", async () => {
+  const manager = exportManager;
+  const { preparedFile } = manager.getState();
+  if (!preparedFile || sharing || changingSession) return;
   if (!canSharePreparedFile(preparedFile)) {
-    setStatus("File sharing is not available for this file. Use Save instead.");
+    setStatus("This browser cannot share the prepared file. Your session is still here.", true);
     return;
   }
-  if (!exportManager.startShare()) {
-    return;
-  }
+  if (!manager.startShare()) return;
+  sharing = true;
   updateActionButtons();
   try {
-    await navigator.share({
-      files: [preparedFile],
-      title: preparedFile.name,
-    });
-    exportManager.finishShare();
+    await navigator.share({ files: [preparedFile], title: preparedFile.name });
+    manager.finishShare();
     setStatus("Share complete.");
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      exportManager.finishShare();
+      manager.finishShare();
       setStatus("Share cancelled.");
     } else {
-      exportManager.failShare("Sharing failed. Use Save to download the file.");
-      setStatus("Sharing failed. Use Save to download the file.", true);
+      const message = "Sharing failed. Try Share again.";
+      manager.failShare(message);
+      setStatus(message, true);
     }
   } finally {
+    sharing = false;
     updateActionButtons();
+    if (document.activeElement === document.body && !shareButton.disabled) shareButton.focus();
   }
 });
 
-saveButton?.addEventListener("click", () => {
-  const exportState = exportManager.getState();
-  if (!exportState.preparedFile) {
-    return;
-  }
-  downloadPreparedFile(exportState.preparedFile);
-  setStatus("File saved to your downloads.");
-});
-
-window.addEventListener("beforeunload", () => {
-  activeVideoAdapter?.dispose();
-  activeVideoAdapter = null;
-  activePhotoRenderer?.dispose();
-  activePhotoRenderer = null;
-  releaseActiveObjectUrl();
-  releaseTemporaryDownloadUrls();
-});
+window.addEventListener("beforeunload", releaseSession);
 void restoreSession();
 updateActionButtons();
 

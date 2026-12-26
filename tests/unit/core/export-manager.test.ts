@@ -56,11 +56,14 @@ describe("export manager", () => {
     expect(manager.getState().phase).toBe("sharing");
 
     manager.failShare("Sharing failed.");
-    expect(manager.getState().phase).toBe("error");
-    expect(manager.getState().preparedFile).not.toBeNull();
+    expect(manager.getState().phase).toBe("ready");
+    expect(manager.getState().errorMessage).toBe("Sharing failed.");
+    const originalFile = manager.getState().preparedFile;
 
+    expect(manager.startShare()).toBe(true);
     manager.finishShare();
-    expect(manager.getState().phase).toBe("error");
+    expect(manager.getState().phase).toBe("ready");
+    expect(manager.getState().preparedFile).toBe(originalFile);
 
     manager.invalidate();
     await manager.prepare(createSource("retry.jpg"));
@@ -79,7 +82,9 @@ describe("export manager", () => {
         }),
     );
 
-    manager.schedule(createSource("first.jpg"), 250);
+    const onComplete = vi.fn();
+    manager.schedule(createSource("first.jpg"), 250, onComplete);
+    expect(manager.getState().phase).toBe("preparing");
     await vi.advanceTimersByTimeAsync(249);
     expect(resolver.current).toBeUndefined();
 
@@ -94,6 +99,21 @@ describe("export manager", () => {
 
     expect(manager.getState().phase).toBe("idle");
     expect(manager.getState().preparedFile).toBeNull();
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  test("automatically prepares the latest scheduled output for sharing", async () => {
+    vi.useFakeTimers();
+    const manager = new ExportManager();
+    const onComplete = vi.fn();
+    manager.schedule(createSource("old.jpg"), 250, onComplete);
+    manager.schedule(createSource("latest.jpg"), 250, onComplete);
+
+    await vi.runAllTimersAsync();
+
+    expect(onComplete).toHaveBeenCalledExactlyOnceWith(manager.getState());
+    expect(manager.getState().preparedFile?.name).toBe("latest.jpg");
+    expect(manager.startShare()).toBe(true);
   });
 
   test("cancels preparation", async () => {

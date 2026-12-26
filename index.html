@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#17151d" />
     <meta name="description" content="Private, mobile-first photo and video processing." />
     <link rel="manifest" href="./manifest.webmanifest" />
@@ -11,37 +11,63 @@
   </head>
   <body>
     <main class="app-shell">
-      <header class="app-header">
-        <img class="app-logo" src="./icons/snapshift.svg" alt="" />
-        <h1>snapshift</h1>
-      </header>
+      <input id="media-input" type="file" accept="image/*,video/*" hidden />
+      <div id="import-view">
+        <header class="app-header">
+          <img class="app-logo" src="./icons/snapshift.svg" alt="" />
+          <h1>snapshift</h1>
+        </header>
+        <section class="import-state" aria-labelledby="import-title">
+          <div class="import-copy">
+            <h2 id="import-title">Import media</h2>
+            <p>Choose a photo or short video to begin.</p>
+          </div>
+          <button id="choose-media" class="import-button" type="button">Choose media</button>
+          <p id="import-status" role="status"></p>
+        </section>
+      </div>
 
-      <section class="import-state" aria-labelledby="import-title">
-        <div class="import-copy">
-          <h2 id="import-title">Import media</h2>
-          <p>Choose a photo or short video to begin.</p>
+      <section id="workspace" class="workspace" aria-label="Media editor" hidden>
+        <header class="workspace-header">
+          <h1 id="media-name" tabindex="-1"></h1>
+          <button id="more-tool" class="workspace-button" type="button" aria-expanded="false"
+            aria-controls="more-panel">More</button>
+          <button id="share-media" class="workspace-button primary" type="button" disabled>Share</button>
+        </header>
+        <div id="editor-region" class="editor-region"></div>
+        <div class="workspace-status">
+          <p id="workspace-status" role="status"></p>
+          <button id="cancel-export" class="workspace-button" type="button" hidden>Cancel export</button>
+          <button id="retry-export" class="workspace-button" type="button" hidden>Retry export</button>
         </div>
-        <input id="media-input" type="file" accept="image/*,video/*" />
-        <label class="import-button" for="media-input">Choose media</label>
-        <p id="import-status" role="status" aria-live="polite"></p>
-        <div class="action-buttons">
-          <embla-button id="share-media" variant="secondary" type="button" hidden disabled
-            >Share</embla-button
-          >
-          <embla-button id="save-media" variant="primary" type="button" disabled
-            >Save</embla-button
-          >
-          <embla-button id="cancel-export" variant="secondary" type="button" hidden
-            >Cancel export</embla-button
-          >
-          <embla-button id="discard-media" variant="danger" type="button" hidden
-            >Discard media</embla-button
-          >
+        <div class="workspace-inspector">
+          <section id="crop-panel" class="crop-controls" aria-labelledby="crop-tool" tabindex="0" hidden></section>
+          <section id="tune-panel" class="tune-controls" aria-labelledby="tune-tool" tabindex="0" hidden></section>
+          <section id="more-panel" aria-labelledby="more-tool" tabindex="0" hidden>
+            <div class="workspace-actions">
+              <button id="replace-media" class="workspace-button" type="button">Replace media</button>
+              <button id="discard-media" class="workspace-button" type="button">Discard media</button>
+            </div>
+            <details>
+              <summary>Preferences</summary>
+              <label class="auto-align-setting">
+                <input id="auto-align-import" type="checkbox" />
+                Auto align imported photos
+              </label>
+              <div id="preset-preferences" class="preset-actions"></div>
+            </details>
+            <details id="destination-menu" hidden>
+              <summary>Destination export</summary>
+              <div id="destination-controls" class="crop-controls"></div>
+            </details>
+          </section>
         </div>
-      </section>
-
-      <section id="editor-region" class="editor-region" aria-label="Editor">
-        <p>Editor placeholder</p>
+        <nav class="tool-dock" aria-label="Editing tools">
+          <button id="crop-tool" class="workspace-button" type="button" aria-expanded="false"
+            aria-controls="crop-panel" disabled>Crop</button>
+          <button id="tune-tool" class="workspace-button" type="button" aria-expanded="false"
+            aria-controls="tune-panel" disabled>Tune</button>
+        </nav>
       </section>
     </main>
     <script type="module" src="./src/app/main.ts"></script>
