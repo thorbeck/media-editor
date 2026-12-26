@@ -1,0 +1,3 @@
+# Claude Compatibility
+
+@../AGENTS.md

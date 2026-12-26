@@ -1,0 +1,156 @@
+{
+  "version": 2,
+  "files": {
+    "instructions/css.instructions.md": "ba1ce4dc71427091cfa2ad481b044f1dcddb572a1007231d4a4c87767383bba4",
+    "instructions/general.instructions.md": "c8300e2d77c067b61a0e2d70fe2a31056318f8a1468bd33b2874624de9491ebd",
+    "instructions/modern-web-guidance.instructions.md": "26987c56519fcbf48561a54647a60711b9afe0550b27c94c6d4e658939dcda29",
+    "instructions/playwright.instructions.md": "17145c7d2014939945472cf0f7f7693e2a275f75a4c90f18b6b0ff2770208b05",
+    "instructions/typescript.instructions.md": "e260182ba88af3483eabb7ed074a20cbd1cf8b1cecfd481a3b4287c7b21cc30e",
+    "instructions/vitest.instructions.md": "5ad9fa83824cdf86577f94c10d819b42937369f11f27dd4662cd8f84cef42db8",
+    "instructions/web-standards.instructions.md": "153e8da9431bda72e451a887a4193f03f3433b30c5e3224fc2c73527f5962e74",
+    "skills/issue/SKILL.md": "5bfd7963f332c2ea6f93c547a2fc5fa0da5dbb4491daba6f029e5780cc10e399",
+    "skills/modern-frontend/SKILL.md": "405df06b1119107842c9f02d784d03799f5f04159137b3898d85debf1283d602",
+    "hooks/bump-patch.mjs": "fff84418681c0953811ca6edd1ad70d9f34e7ad45e82d060875758f45d8cbcd6"
+  },
+  "outputs": {
+    ".github/instructions/css.instructions.md": {
+      "kind": "copied",
+      "hash": "ba1ce4dc71427091cfa2ad481b044f1dcddb572a1007231d4a4c87767383bba4",
+      "source": ".github/instructions/css.instructions.md"
+    },
+    ".github/instructions/general.instructions.md": {
+      "kind": "copied",
+      "hash": "c8300e2d77c067b61a0e2d70fe2a31056318f8a1468bd33b2874624de9491ebd",
+      "source": ".github/instructions/general.instructions.md"
+    },
+    ".github/instructions/modern-web-guidance.instructions.md": {
+      "kind": "copied",
+      "hash": "26987c56519fcbf48561a54647a60711b9afe0550b27c94c6d4e658939dcda29",
+      "source": ".github/instructions/modern-web-guidance.instructions.md"
+    },
+    ".github/instructions/playwright.instructions.md": {
+      "kind": "copied",
+      "hash": "17145c7d2014939945472cf0f7f7693e2a275f75a4c90f18b6b0ff2770208b05",
+      "source": ".github/instructions/playwright.instructions.md"
+    },
+    ".github/instructions/typescript.instructions.md": {
+      "kind": "copied",
+      "hash": "e260182ba88af3483eabb7ed074a20cbd1cf8b1cecfd481a3b4287c7b21cc30e",
+      "source": ".github/instructions/typescript.instructions.md"
+    },
+    ".github/instructions/vitest.instructions.md": {
+      "kind": "copied",
+      "hash": "5ad9fa83824cdf86577f94c10d819b42937369f11f27dd4662cd8f84cef42db8",
+      "source": ".github/instructions/vitest.instructions.md"
+    },
+    ".github/instructions/web-standards.instructions.md": {
+      "kind": "copied",
+      "hash": "153e8da9431bda72e451a887a4193f03f3433b30c5e3224fc2c73527f5962e74",
+      "source": ".github/instructions/web-standards.instructions.md"
+    },
+    ".github/skills/issue/SKILL.md": {
+      "kind": "copied",
+      "hash": "5bfd7963f332c2ea6f93c547a2fc5fa0da5dbb4491daba6f029e5780cc10e399",
+      "source": ".github/skills/issue/SKILL.md"
+    },
+    ".github/skills/modern-frontend/SKILL.md": {
+      "kind": "copied",
+      "hash": "405df06b1119107842c9f02d784d03799f5f04159137b3898d85debf1283d602",
+      "source": ".github/skills/modern-frontend/SKILL.md"
+    },
+    ".github/hooks/bump-patch.mjs": {
+      "kind": "copied",
+      "hash": "fff84418681c0953811ca6edd1ad70d9f34e7ad45e82d060875758f45d8cbcd6",
+      "source": "scripts/bump-patch.mjs"
+    },
+    ".claude/skills/issue/SKILL.md": {
+      "kind": "derived",
+      "hash": "5bfd7963f332c2ea6f93c547a2fc5fa0da5dbb4491daba6f029e5780cc10e399",
+      "sources": [
+        ".github/skills/issue/SKILL.md"
+      ]
+    },
+    ".agents/skills/issue/SKILL.md": {
+      "kind": "derived",
+      "hash": "5bfd7963f332c2ea6f93c547a2fc5fa0da5dbb4491daba6f029e5780cc10e399",
+      "sources": [
+        ".github/skills/issue/SKILL.md"
+      ]
+    },
+    ".claude/skills/modern-frontend/SKILL.md": {
+      "kind": "derived",
+      "hash": "2bc7b7bd5b7273092f53a6d75068cc4e917b03c880128552d80a155b06ba6e32",
+      "sources": [
+        ".github/skills/modern-frontend/SKILL.md"
+      ]
+    },
+    ".agents/skills/modern-frontend/SKILL.md": {
+      "kind": "derived",
+      "hash": "2bc7b7bd5b7273092f53a6d75068cc4e917b03c880128552d80a155b06ba6e32",
+      "sources": [
+        ".github/skills/modern-frontend/SKILL.md"
+      ]
+    },
+    ".claude/rules/css.md": {
+      "kind": "derived",
+      "hash": "ae90904b94aba5aeb94cbd469c509347539133b2db7c6e62653019678888844b",
+      "sources": [
+        ".github/instructions/css.instructions.md"
+      ]
+    },
+    ".claude/rules/general.md": {
+      "kind": "derived",
+      "hash": "412916acb193556dba1194129960a8ffb7aa739affa51f7881921a139fc9a007",
+      "sources": [
+        ".github/instructions/general.instructions.md"
+      ]
+    },
+    ".claude/rules/modern-web-guidance.md": {
+      "kind": "derived",
+      "hash": "5ebdff7df5dd802ee3f105e5e6f772810457f6d7169c861299f8162fdf6504a3",
+      "sources": [
+        ".github/instructions/modern-web-guidance.instructions.md"
+      ]
+    },
+    ".claude/rules/playwright.md": {
+      "kind": "derived",
+      "hash": "4d07aebf5fcaee49e036d2112616412cdd1c96dead96b5bdc23d1e30cffcd57e",
+      "sources": [
+        ".github/instructions/playwright.instructions.md"
+      ]
+    },
+    ".claude/rules/typescript.md": {
+      "kind": "derived",
+      "hash": "372207f7366b80f7fb4050e17ed7a58bbffbd611be787f1169aca4b5bdf5ca3c",
+      "sources": [
+        ".github/instructions/typescript.instructions.md"
+      ]
+    },
+    ".claude/rules/vitest.md": {
+      "kind": "derived",
+      "hash": "89bdcd2a76cc170b45e155c18b7b7c5e72fc13c859bc3ebe9a75b4fdbf8fdd13",
+      "sources": [
+        ".github/instructions/vitest.instructions.md"
+      ]
+    },
+    ".claude/rules/web-standards.md": {
+      "kind": "derived",
+      "hash": "296d748c4b318142046554391597a670996def931c59cdb9e6b9c1b7887aabb5",
+      "sources": [
+        ".github/instructions/web-standards.instructions.md"
+      ]
+    },
+    "AGENTS.md": {
+      "kind": "derived",
+      "hash": "e48be60724172084047bd25909e18968c84ed477372e758d19b9d6be1026f558",
+      "sources": []
+    },
+    ".claude/CLAUDE.md": {
+      "kind": "derived",
+      "hash": "e3bbb19549335c40202908f7d226a38ab47bb30c83ad8cfc78c7774a8588c2f8",
+      "sources": [
+        "AGENTS.md"
+      ]
+    }
+  }
+}
