@@ -116,6 +116,38 @@ describe("export manager", () => {
     expect(manager.startShare()).toBe(true);
   });
 
+  test("late progress and failure cannot change readiness for the newer revision", async () => {
+    vi.useFakeTimers();
+    const manager = new ExportManager();
+    let rejectStale: (error: Error) => void = () => { throw new Error("Missing encoder"); };
+    const oldComplete = vi.fn();
+    const oldProgress = vi.fn();
+    let reportProgress: (() => void) | undefined;
+    const oldJob = manager.schedule(createSource("old.mp4"), 0, oldComplete, oldProgress,
+      (_source, _signal, progress) => {
+        reportProgress = () => progress(0.9, 1);
+        return new Promise<File>((_resolve, reject) => { rejectStale = reject; });
+      });
+    await vi.runAllTimersAsync();
+    expect(manager.startShare()).toBe(false);
+
+    const newJob = manager.schedule(createSource("current.mp4"), 0);
+    expect(newJob.revision).toBeGreaterThan(oldJob.revision);
+    await vi.runAllTimersAsync();
+    reportProgress?.();
+    rejectStale(new Error("Stale encoder error"));
+    await vi.runAllTimersAsync();
+
+    expect(oldProgress).not.toHaveBeenCalled();
+    expect(oldComplete).not.toHaveBeenCalled();
+    expect(manager.getState()).toMatchObject({
+      revision: newJob.revision,
+      phase: "ready",
+      preparedFile: { name: "current.mp4" },
+      errorMessage: null,
+    });
+  });
+
   test("cancels preparation", async () => {
     let resolveBuild: ((file: File) => void) | undefined;
     const manager = new ExportManager(

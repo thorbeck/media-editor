@@ -45,7 +45,6 @@ export class ExportManager {
   private readonly buildExportFile: BuildExportFile;
   private preparationTimer: ReturnType<typeof setTimeout> | null = null;
   private preparationController: AbortController | null = null;
-  private progressCallback: ((progress: number) => void) | null = null;
 
   constructor(buildExportFile: BuildExportFile = defaultBuildExportFile) {
     this.buildExportFile = buildExportFile;
@@ -60,11 +59,8 @@ export class ExportManager {
       clearTimeout(this.preparationTimer);
       this.preparationTimer = null;
     }
-    if (this.preparationController) {
-      this.preparationController.abort();
-      this.preparationController = null;
-    }
-    this.progressCallback = null;
+    const controller = this.preparationController;
+    this.preparationController = null;
     this.state = {
       phase: "idle",
       preparedFile: null,
@@ -72,6 +68,7 @@ export class ExportManager {
       errorMessage: null,
       progress: 0,
     };
+    controller?.abort();
     return this.state;
   }
 
@@ -84,34 +81,36 @@ export class ExportManager {
     delayMilliseconds = 250,
     onComplete?: (state: ExportState) => void,
     onProgress?: (progress: number) => void,
+    build: BuildExportFile = this.buildExportFile,
   ): ExportState {
     this.invalidate();
     this.state = { ...this.state, phase: "preparing" };
-    this.progressCallback = onProgress ?? null;
+    const revision = this.state.revision;
     this.preparationTimer = setTimeout(() => {
       this.preparationTimer = null;
-      const revision = this.state.revision + 1;
-      void this.prepare(source).then((state) => {
-        if (this.state.revision === revision) onComplete?.(state);
+      void this.build(source, revision, build, onProgress).then(() => {
+        if (this.state.revision === revision) onComplete?.(this.state);
       });
     }, delayMilliseconds);
     return this.state;
   }
 
   async prepare(source: ExportSource): Promise<ExportState> {
-    const revision = this.state.revision + 1;
-    this.state = {
-      phase: "preparing",
-      preparedFile: null,
-      revision,
-      errorMessage: null,
-      progress: 0,
-    };
+    this.invalidate();
+    this.state = { ...this.state, phase: "preparing" };
+    return this.build(source, this.state.revision, this.buildExportFile);
+  }
 
+  private async build(
+    source: ExportSource,
+    revision: number,
+    build: BuildExportFile,
+    onProgress?: (progress: number) => void,
+  ): Promise<ExportState> {
     const controller = new AbortController();
     this.preparationController = controller;
     try {
-      const preparedFile = await this.buildExportFile(
+      const preparedFile = await build(
         source,
         controller.signal,
         (progress) => {
@@ -124,7 +123,7 @@ export class ExportManager {
               ...this.state,
               progress: Math.min(1, Math.max(0, progress)),
             };
-            this.progressCallback?.(progress);
+            onProgress?.(this.state.progress);
           }
         },
       );
@@ -138,10 +137,6 @@ export class ExportManager {
         errorMessage: null,
         progress: 1,
       };
-      if (this.preparationController === controller) {
-        this.preparationController = null;
-      }
-      return this.state;
     } catch (error) {
       if (this.state.revision !== revision) {
         return this.state;
@@ -153,11 +148,10 @@ export class ExportManager {
         errorMessage: error instanceof Error ? error.message : "Export failed.",
         progress: 0,
       };
-      if (this.preparationController === controller) {
-        this.preparationController = null;
-      }
-      return this.state;
+    } finally {
+      if (this.preparationController === controller) this.preparationController = null;
     }
+    return this.state;
   }
 
   startShare(): boolean {

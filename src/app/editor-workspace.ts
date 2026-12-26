@@ -1,10 +1,12 @@
-type WorkspaceMode = "crop" | "tune" | "more";
+import type { EditTool } from "./editor-edits";
+
+type WorkspaceMode = EditTool | "more";
 
 interface WorkspaceMedia {
   preview: HTMLCanvasElement;
   playback?: HTMLVideoElement;
-  onCropOpen: () => void;
-  onCropCancel: () => void;
+  onEditOpen: (tool: EditTool) => void;
+  onEditClose: (tool: EditTool, apply: boolean) => void;
 }
 
 export class EditorWorkspace {
@@ -24,8 +26,10 @@ export class EditorWorkspace {
   readonly tune = this.tools.tune.panel;
   private mode: WorkspaceMode | null = null;
   private media: WorkspaceMedia | null = null;
+  private backingOut = false;
+  private sessionLocation = location.pathname;
 
-  constructor() {
+  constructor(private readonly onModeChange: () => void) {
     for (const mode of ["crop", "tune", "more"] as const) {
       this.tools[mode].button.addEventListener("click", () => {
         this.setMode(this.mode === mode ? null : mode);
@@ -34,6 +38,17 @@ export class EditorWorkspace {
     this.root.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !event.defaultPrevented && this.mode) {
         event.preventDefault();
+        this.setMode(null);
+      }
+    });
+    window.addEventListener("popstate", () => {
+      if (this.backingOut) {
+        this.backingOut = false;
+        if (location.pathname !== this.sessionLocation) this.replaceLocation(this.sessionLocation);
+        this.syncEditHistory();
+      } else if (history.state?.workspaceEdit && location.pathname !== this.sessionLocation) {
+        history.replaceState(history.state, "", this.sessionLocation);
+      } else if (this.editing && !history.state?.workspaceEdit) {
         this.setMode(null);
       }
     });
@@ -60,6 +75,17 @@ export class EditorWorkspace {
     this.tools.crop.button.disabled = false;
     this.tools.tune.button.disabled = false;
     this.destinationMenu.hidden = !this.destination.hasChildNodes();
+    const actions = document.createElement("div");
+    actions.className = "crop-action-row";
+    for (const apply of [false, true]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = apply ? "Apply" : "Cancel";
+      if (apply) button.className = "crop-apply";
+      button.addEventListener("click", () => this.closeEdit("tune", apply));
+      actions.append(button);
+    }
+    this.tune.append(actions);
   }
 
   hide(): void {
@@ -86,8 +112,28 @@ export class EditorWorkspace {
     return this.mode === "crop";
   }
 
-  closeCrop(applied = false): void {
-    this.setMode(null, { applied });
+  get editing(): boolean {
+    return this.mode === "crop" || this.mode === "tune";
+  }
+
+  closeEdit(tool: EditTool, applied = false): void {
+    if (this.mode === tool) this.setMode(null, { applied });
+  }
+
+  replaceLocation(url: string): void {
+    this.sessionLocation = url;
+    if (!this.backingOut) history.replaceState(null, "", url);
+  }
+
+  private syncEditHistory(): void {
+    if (this.backingOut) return;
+    // A same-document entry lets device Back cancel the draft without leaving the session.
+    if (this.editing && !history.state?.workspaceEdit) {
+      history.pushState({ workspaceEdit: true }, "");
+    } else if (!this.editing && history.state?.workspaceEdit) {
+      this.backingOut = true;
+      history.back();
+    }
   }
 
   private setMode(
@@ -101,16 +147,18 @@ export class EditorWorkspace {
       this.tools[previous].panel.hidden = true;
     }
     this.mode = next;
-    if (previous === "crop" && !applied) this.media?.onCropCancel();
+    if (previous === "crop" || previous === "tune") this.media?.onEditClose(previous, applied);
     if (next) {
       const tool = this.tools[next];
       tool.button.setAttribute("aria-expanded", "true");
       tool.panel.hidden = false;
       tool.panel.scrollTop = 0;
-      if (next === "crop") this.media?.onCropOpen();
+      if (next !== "more") this.media?.onEditOpen(next);
       if (focus) tool.panel.focus({ preventScroll: true });
     } else if (previous && focus) {
       this.tools[previous].button.focus();
     }
+    this.onModeChange();
+    this.syncEditHistory();
   }
 }

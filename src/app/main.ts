@@ -1,4 +1,5 @@
 import "./styles.css";
+import { EditorEdits, type EditTool } from "./editor-edits";
 import { EditorWorkspace } from "./editor-workspace";
 import {
   cleanupAbandonedSessions,
@@ -7,7 +8,7 @@ import {
   type MediaSession,
 } from "../core/media-session-store";
 import { importMediaFile, parseSessionId, storageErrorMessage } from "../core/media-import";
-import { ExportManager, type ExportSource } from "../core/export-manager";
+import { ExportManager, type BuildExportFile, type ExportSource } from "../core/export-manager";
 import { WebGlPhotoRenderer } from "../photo/photo-renderer";
 import { decodePhoto, renderPhotoToBlob } from "../photo/photo-export";
 import {
@@ -43,7 +44,7 @@ import {
 } from "../video/video-session-adapter";
 import { exportVideoToMp4 } from "../video/video-export";
 
-const workspace = new EditorWorkspace();
+const workspace = new EditorWorkspace(updateActionButtons);
 const input = document.querySelector<HTMLInputElement>("#media-input")!;
 const chooseButton = document.querySelector<HTMLButtonElement>("#choose-media")!;
 const replaceButton = document.querySelector<HTMLButtonElement>("#replace-media")!;
@@ -57,17 +58,12 @@ let exportManager = new ExportManager();
 let retryExport: (() => void) | null = null;
 let changingSession = false;
 let sharing = false;
-let activePhotoSettings = createDefaultStyleSettings();
 let activeSavedPhotoSettings = createDefaultStyleSettings();
 let activePhotoRenderer: WebGlPhotoRenderer | null = null;
 let activeVideoAdapter: VideoSessionAdapter | null = null;
 let presetLoaded = false;
 const presetLoadPromise = readDefaultPreset();
-let activePhotoGeometry = createPhotoGeometry();
-let activePhotoExportProfile: PhotoExportProfile | undefined;
-let cropEditSnapshot = createPhotoGeometry();
-let autoAlignUndoGeometry = createPhotoGeometry();
-let autoAlignApplied = false;
+let pendingPresetSave = Promise.resolve();
 
 function setStatus(message: string, isError = false): void {
   const selector = activeSessionId ? "#workspace-status" : "#import-status";
@@ -78,8 +74,8 @@ function setStatus(message: string, isError = false): void {
 
 function updateActionButtons(): void {
   const state = exportManager.getState();
-  shareButton.disabled = changingSession || sharing ||
-    state.phase !== "ready" || !state.preparedFile || typeof navigator.share !== "function";
+  const readyFile = getShareableFile();
+  shareButton.disabled = !readyFile || !canSharePreparedFile(readyFile);
   cancelExportButton.hidden = state.phase !== "preparing";
   retryExportButton.hidden = !retryExport || (state.phase !== "idle" && state.phase !== "error");
   chooseButton.disabled = changingSession;
@@ -87,7 +83,17 @@ function updateActionButtons(): void {
   discardButton.disabled = changingSession || sharing;
 }
 
-function schedulePreparedExport(session: MediaSession, readyMessage = "Ready to share."): void {
+function getShareableFile(): File | null {
+  if (changingSession || sharing || workspace.editing) return null;
+  const { phase, preparedFile } = exportManager.getState();
+  return phase === "ready" ? preparedFile : null;
+}
+
+function schedulePreparedExport(
+  session: MediaSession,
+  build: BuildExportFile,
+  readyMessage = "Ready to share.",
+): void {
   const manager = exportManager;
   const returnFocus = document.activeElement === retryExportButton;
   setStatus("Preparing to share...");
@@ -116,9 +122,59 @@ function schedulePreparedExport(session: MediaSession, readyMessage = "Ready to 
     (progress) => {
       if (manager === exportManager) setStatus("Encoding MP4: " + Math.round(progress * 100) + "%");
     },
+    build,
   );
   updateActionButtons();
   if (returnFocus) cancelExportButton.focus();
+}
+
+function mountEditor(
+  media: { preview: HTMLCanvasElement; playback?: HTMLVideoElement },
+  edits: EditorEdits,
+  scheduleExport: () => void,
+  sync: Record<EditTool, () => void>,
+  restorePreview: (tool: EditTool) => void,
+): void {
+  workspace.mount({
+    ...media,
+    onEditOpen(tool) {
+      edits.open(tool);
+      sync[tool]();
+    },
+    onEditClose(tool, apply) {
+      const changed = edits.close(apply);
+      if (changed) scheduleExport();
+      restorePreview(tool);
+    },
+  });
+  retryExport = scheduleExport;
+  scheduleExport();
+}
+
+function bindSaveDefault(
+  button: HTMLButtonElement,
+  edits: EditorEdits,
+  updatePresetStatus: () => void,
+): void {
+  const manager = exportManager;
+  button.addEventListener("click", () => {
+    const settings = edits.snapshot().style;
+    button.disabled = true;
+    pendingPresetSave = pendingPresetSave.then(async () => {
+      try {
+        await writeDefaultPreset(settings);
+        activeSavedPhotoSettings = settings;
+        if (manager === exportManager) {
+          updatePresetStatus();
+          setStatus("Applied settings saved as the default.");
+        }
+      } catch {
+        if (manager === exportManager) setStatus("The default preset could not be saved.", true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
 }
 
 function createExportSource(session: {
@@ -162,20 +218,18 @@ function canSharePreparedFile(file: File): boolean {
 }
 
 async function setupPhotoEditor(session: MediaSession): Promise<void> {
-  const presetLoad = await presetLoadPromise;
-  if (activeSessionId !== session.id) {
+  const manager = exportManager;
+  const [presetLoad] = await Promise.all([presetLoadPromise, pendingPresetSave]);
+  if (manager !== exportManager) {
     return;
   }
   if (!presetLoaded) {
     activeSavedPhotoSettings = clonePhotoStyleSettings(presetLoad.settings);
     presetLoaded = true;
   }
-  activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
-  activePhotoExportProfile = undefined;
-  activePhotoGeometry = createPhotoGeometry();
-  cropEditSnapshot = createPhotoGeometry();
-  autoAlignUndoGeometry = createPhotoGeometry();
-  autoAlignApplied = false;
+  let exportProfile: PhotoExportProfile | undefined;
+  const geometry = createPhotoGeometry();
+  let alignmentUndo = null;
   if (presetLoad.warning) {
     setStatus(presetLoad.warning, true);
   }
@@ -198,24 +252,23 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
 
   try {
     const decoded = await decodePhoto(session.blob);
-    if (activeSessionId !== session.id) {
+    if (manager !== exportManager) {
       return;
     }
     if (isAutoAlignEnabled()) {
       const tilt = await analyzeOrientedPhotoTilt(decoded.image);
-      if (activeSessionId !== session.id) {
+      if (manager !== exportManager) {
         return;
       }
       if (tilt.applied) {
-        autoAlignUndoGeometry = clonePhotoGeometry(activePhotoGeometry);
-        activePhotoGeometry.straighteningDegrees = tilt.angle;
-        cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
-        autoAlignApplied = true;
+        alignmentUndo = clonePhotoGeometry(geometry);
+        geometry.straighteningDegrees = tilt.angle;
         setStatus(
           `Auto align applied (${tilt.angle.toFixed(1)}°, ${(tilt.confidence * 100).toFixed(0)}% confidence).`,
         );
       }
     }
+    const edits = new EditorEdits(activeSavedPhotoSettings, geometry, alignmentUndo);
     const renderer = new WebGlPhotoRenderer(canvas);
     activePhotoRenderer = renderer;
     const maximumTextureSize = renderer.getMaximumTextureSize();
@@ -225,7 +278,7 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
       drawPhotoGeometryToCanvas(
         decoded.image,
         { width: decoded.width, height: decoded.height },
-        activePhotoGeometry,
+        edits.preview.geometry,
         previewGeometryCanvas,
         Math.min(1200, maximumTextureSize),
       );
@@ -242,7 +295,7 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
     const renderPreview = (): void => {
       updateGeometryPreview();
       if (!renderer.render({
-        ...activePhotoSettings,
+        ...edits.preview.style,
         comparingOriginal,
       })) {
         setStatus("The photo preview could not be rendered.", true);
@@ -251,19 +304,13 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
 
     renderPreview();
 
-    exportManager = new ExportManager(async (source) => {
-      const styledBlob = await renderPhotoToBlob(
-        source.blob,
-        clonePhotoStyleSettings(activePhotoSettings),
-        clonePhotoGeometry(workspace.cropping ? cropEditSnapshot : activePhotoGeometry),
-        activePhotoExportProfile ? { ...activePhotoExportProfile } : undefined,
-      );
-      return createStyledPhotoFile(source, styledBlob);
-    });
-    retryExport = () => schedulePreparedExport(session);
-    const scheduleCurrentExport = (): void => {
-      renderPreview();
-      schedulePreparedExport(session);
+    const schedulePhotoExport = (): void => {
+      const { style, geometry } = edits.snapshot();
+      const profile = exportProfile && { ...exportProfile };
+      schedulePreparedExport(session, async (source) => {
+        const blob = await renderPhotoToBlob(source.blob, style, geometry, profile);
+        return createStyledPhotoFile(source, blob);
+      });
     };
 
     const lookLabel = document.createElement("label");
@@ -299,19 +346,19 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
       filmControls.append(label);
       filmInputs.set(key, slider);
       slider.addEventListener("input", () => {
-        if (!activePhotoSettings.film) return;
-        activePhotoSettings.film[key] = slider.valueAsNumber;
+        if (!edits.preview.style.film) return;
+        edits.preview.style.film[key] = slider.valueAsNumber;
         updatePresetStatus();
-        scheduleCurrentExport();
+        renderPreview();
       });
     }
     lookSelect.addEventListener("change", () => {
       if (lookSelect.value === "custom") return;
-      activePhotoSettings = lookSelect.value === "neutral"
+      edits.preview.style = lookSelect.value === "neutral"
         ? { style: { ...NEUTRAL_PHOTO_STYLE }, strength: 100 }
         : clonePhotoStyleSettings(FILM_PRESETS[lookSelect.value].settings);
       syncTuneControls();
-      scheduleCurrentExport();
+      renderPreview();
     });
 
     const profileNote = document.createElement("p");
@@ -350,24 +397,24 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
       profileInputs.set(key, field);
     }
     const syncProfile = (): void => {
-      if (!activePhotoExportProfile) return;
-      profileAspect.value = activePhotoExportProfile.aspect;
-      for (const [key, field] of profileInputs) field.value = String(activePhotoExportProfile[key]);
+      if (!exportProfile) return;
+      profileAspect.value = exportProfile.aspect;
+      for (const [key, field] of profileInputs) field.value = String(exportProfile[key]);
     };
     const changeProfile = (): void => {
-      if (!activePhotoExportProfile) return;
-      activePhotoExportProfile.aspect = profileAspect.value as ExportAspect;
+      if (!exportProfile) return;
+      exportProfile.aspect = profileAspect.value as ExportAspect;
       for (const [key, , min, max] of profileFields) {
         const field = profileInputs.get(key)!;
         if (!Number.isFinite(field.valueAsNumber)) {
-          field.value = String(activePhotoExportProfile[key]);
+          field.value = String(exportProfile[key]);
           continue;
         }
         const value = key === "width" || key === "height" ? Math.round(field.valueAsNumber) : field.valueAsNumber;
-        activePhotoExportProfile[key] = Math.min(max, Math.max(min, value));
-        field.value = String(activePhotoExportProfile[key]);
+        exportProfile[key] = Math.min(max, Math.max(min, value));
+        field.value = String(exportProfile[key]);
       }
-      scheduleCurrentExport();
+      schedulePhotoExport();
     };
     profileAspect.addEventListener("change", changeProfile);
     for (const field of profileInputs.values()) field.addEventListener("change", changeProfile);
@@ -378,10 +425,10 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
       button.type = "button";
       button.textContent = `Prepare for ${destination === "snapchat" ? "Snapchat" : "Instagram"}`;
       button.addEventListener("click", () => {
-        activePhotoExportProfile = { ...DESTINATION_PROFILES[destination] };
+        exportProfile = { ...DESTINATION_PROFILES[destination] };
         profileFieldsContainer.hidden = false;
         syncProfile();
-        scheduleCurrentExport();
+        schedulePhotoExport();
       });
       profileActions.append(button);
     }
@@ -389,9 +436,9 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
     clearProfile.type = "button";
     clearProfile.textContent = "Use current crop";
     clearProfile.addEventListener("click", () => {
-      activePhotoExportProfile = undefined;
+      exportProfile = undefined;
       profileFieldsContainer.hidden = true;
-      scheduleCurrentExport();
+      schedulePhotoExport();
     });
     profileActions.append(clearProfile);
     profileFieldsContainer.hidden = true;
@@ -423,7 +470,7 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
     };
 
     const settingsMatchSaved = (): boolean =>
-      JSON.stringify(activePhotoSettings) === JSON.stringify(activeSavedPhotoSettings);
+      JSON.stringify(edits.preview.style) === JSON.stringify(activeSavedPhotoSettings);
 
     const updatePresetStatus = (): void => {
       presetStatus.textContent = settingsMatchSaved()
@@ -432,20 +479,20 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
     };
 
     const syncTuneControls = (): void => {
-      strengthInput.value = String(activePhotoSettings.strength);
-      strengthOutput.textContent = `${activePhotoSettings.strength}%`;
+      strengthInput.value = String(edits.preview.style.strength);
+      strengthOutput.textContent = `${edits.preview.style.strength}%`;
       for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
         const control = styleInputs.get(key);
         if (control) {
-          control.input.value = String(activePhotoSettings.style[key]);
+          control.input.value = String(edits.preview.style.style[key]);
           control.output.textContent = formatParameterValue(
             key,
-            activePhotoSettings.style[key],
+            edits.preview.style.style[key],
           );
         }
       }
-      filmControls.hidden = !activePhotoSettings.film;
-      for (const [key, slider] of filmInputs) slider.value = String(activePhotoSettings.film?.[key] ?? 0);
+      filmControls.hidden = !edits.preview.style.film;
+      for (const [key, slider] of filmInputs) slider.value = String(edits.preview.style.film?.[key] ?? 0);
       updatePresetStatus();
     };
 
@@ -475,15 +522,15 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
     tuneControls.append(strengthRow, strengthActions);
 
     strengthInput.addEventListener("input", () => {
-      activePhotoSettings.strength = strengthInput.valueAsNumber;
-      strengthOutput.textContent = `${activePhotoSettings.strength}%`;
+      edits.preview.style.strength = strengthInput.valueAsNumber;
+      strengthOutput.textContent = `${edits.preview.style.strength}%`;
       updatePresetStatus();
-      scheduleCurrentExport();
+      renderPreview();
     });
     strengthReset.addEventListener("click", () => {
-      activePhotoSettings.strength = activeSavedPhotoSettings.strength;
+      edits.preview.style.strength = activeSavedPhotoSettings.strength;
       syncTuneControls();
-      scheduleCurrentExport();
+      renderPreview();
     });
 
     for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
@@ -515,15 +562,15 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
       styleInputs.set(key, { input, output });
 
       input.addEventListener("input", () => {
-        activePhotoSettings.style[key] = input.valueAsNumber;
+        edits.preview.style.style[key] = input.valueAsNumber;
         output.textContent = formatParameterValue(key, input.valueAsNumber);
         updatePresetStatus();
-        scheduleCurrentExport();
+        renderPreview();
       });
       reset.addEventListener("click", () => {
-        activePhotoSettings.style[key] = activeSavedPhotoSettings.style[key];
+        edits.preview.style.style[key] = activeSavedPhotoSettings.style[key];
         syncTuneControls();
-        scheduleCurrentExport();
+        renderPreview();
       });
     }
 
@@ -544,30 +591,12 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
     tuneControls.append(presetActions, presetStatus);
 
     resetAll.addEventListener("click", () => {
-      activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
+      edits.preview.style = clonePhotoStyleSettings(activeSavedPhotoSettings);
       lookSelect.value = "custom";
       syncTuneControls();
-      scheduleCurrentExport();
-      setStatus("Session adjustments reset to the saved default.");
+      renderPreview();
     });
-    savePreset.addEventListener("click", async () => {
-      savePreset.disabled = true;
-      const settingsToSave = clonePhotoStyleSettings(activePhotoSettings);
-      try {
-        await writeDefaultPreset(settingsToSave);
-        activeSavedPhotoSettings = clonePhotoStyleSettings(settingsToSave);
-        syncTuneControls();
-        if (settingsMatchSaved()) {
-          setStatus("Current adjustments saved as the default.");
-        } else {
-          setStatus("The saved snapshot is now the default. New session adjustments remain unsaved.");
-        }
-      } catch {
-        setStatus("The default preset could not be saved.", true);
-      } finally {
-        savePreset.disabled = false;
-      }
-    });
+    bindSaveDefault(savePreset, edits, updatePresetStatus);
 
     const aspectSelect = document.createElement("select");
     aspectSelect.id = "photo-crop-aspect";
@@ -628,10 +657,10 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
       button.textContent = label;
       button.setAttribute("aria-label", `Move crop ${label.toLowerCase()}`);
       button.addEventListener("click", () => {
-        activePhotoGeometry.crop = {
-          ...activePhotoGeometry.crop,
-          x: activePhotoGeometry.crop.x + deltaX,
-          y: activePhotoGeometry.crop.y + deltaY,
+        edits.preview.geometry.crop = {
+          ...edits.preview.geometry.crop,
+          x: edits.preview.geometry.crop.x + deltaX,
+          y: edits.preview.geometry.crop.y + deltaY,
         };
         syncCropControls();
         renderPreview();
@@ -691,34 +720,33 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
     cropControls.append(cropGrid);
 
     const syncCropControls = (): void => {
-      aspectSelect.value = activePhotoGeometry.aspect;
-      straighteningInput.value = String(activePhotoGeometry.straighteningDegrees);
+      aspectSelect.value = edits.preview.geometry.aspect;
+      straighteningInput.value = String(edits.preview.geometry.straighteningDegrees);
       straighteningOutput.textContent =
-        `${activePhotoGeometry.straighteningDegrees.toFixed(1)}°`;
-      zoomInput.value = String(activePhotoGeometry.crop.scale);
-      zoomOutput.textContent = `${Math.round(activePhotoGeometry.crop.scale * 100)}%`;
-      undoAutoAlign.disabled = !autoAlignApplied;
+        `${edits.preview.geometry.straighteningDegrees.toFixed(1)}°`;
+      zoomInput.value = String(edits.preview.geometry.crop.scale);
+      zoomOutput.textContent = `${Math.round(edits.preview.geometry.crop.scale * 100)}%`;
+      undoAutoAlign.disabled = !edits.preview.alignmentUndo;
     };
 
-    let alignmentRevision = 0;
-    let alignmentSnapshot = { geometry: autoAlignUndoGeometry, applied: autoAlignApplied };
-    const onCropOpen = (): void => {
-      cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
-      alignmentSnapshot = { geometry: autoAlignUndoGeometry, applied: autoAlignApplied };
-      syncCropControls();
+    const alignmentStatus = document.createElement("p");
+    alignmentStatus.setAttribute("role", "status");
+    alignmentStatus.hidden = true;
+    cropControls.append(alignmentStatus);
+    const reportAlignment = (message: string): void => {
+      alignmentStatus.hidden = false;
+      alignmentStatus.textContent = message;
     };
-    const onCropCancel = (): void => {
-      alignmentRevision++;
-      activePhotoGeometry = clonePhotoGeometry(cropEditSnapshot);
-      autoAlignUndoGeometry = alignmentSnapshot.geometry;
-      autoAlignApplied = alignmentSnapshot.applied;
-      syncCropControls();
-      renderPreview();
+    const invalidateAlignment = (): void => {
+      edits.invalidatePendingEdit();
+      autoAlign.disabled = false;
+      alignmentStatus.hidden = true;
     };
 
     aspectSelect.addEventListener("change", () => {
-      activePhotoGeometry = setCropAspect(
-        activePhotoGeometry,
+      invalidateAlignment();
+      edits.preview.geometry = setCropAspect(
+        edits.preview.geometry,
         aspectSelect.value as CropAspect,
       );
       syncCropControls();
@@ -726,85 +754,81 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
     });
 
     straighteningInput.addEventListener("input", () => {
-      activePhotoGeometry.straighteningDegrees = clampStraightening(
+      invalidateAlignment();
+      edits.preview.geometry.straighteningDegrees = clampStraightening(
         straighteningInput.valueAsNumber,
       );
       straighteningOutput.textContent =
-        `${activePhotoGeometry.straighteningDegrees.toFixed(1)}°`;
+        `${edits.preview.geometry.straighteningDegrees.toFixed(1)}°`;
       renderPreview();
     });
 
     zoomInput.addEventListener("input", () => {
-      activePhotoGeometry.crop.scale = zoomInput.valueAsNumber;
-      zoomOutput.textContent = `${Math.round(activePhotoGeometry.crop.scale * 100)}%`;
+      invalidateAlignment();
+      edits.preview.geometry.crop.scale = zoomInput.valueAsNumber;
+      zoomOutput.textContent = `${Math.round(edits.preview.geometry.crop.scale * 100)}%`;
       renderPreview();
     });
 
     rotateLeft.addEventListener("click", () => {
-      activePhotoGeometry = rotatePhotoGeometry(activePhotoGeometry, false);
+      invalidateAlignment();
+      edits.preview.geometry = rotatePhotoGeometry(edits.preview.geometry, false);
       syncCropControls();
       renderPreview();
     });
     rotateRight.addEventListener("click", () => {
-      activePhotoGeometry = rotatePhotoGeometry(activePhotoGeometry, true);
+      invalidateAlignment();
+      edits.preview.geometry = rotatePhotoGeometry(edits.preview.geometry, true);
       syncCropControls();
       renderPreview();
     });
 
     resetGeometry.addEventListener("click", () => {
-      activePhotoGeometry = createPhotoGeometry();
-      autoAlignUndoGeometry = createPhotoGeometry();
-      autoAlignApplied = false;
+      invalidateAlignment();
+      edits.preview.geometry = createPhotoGeometry();
+      edits.preview.alignmentUndo = null;
       syncCropControls();
       renderPreview();
-      setStatus("Geometry reset to the oriented source.");
+      reportAlignment("Geometry reset to the oriented source.");
     });
     autoAlign.addEventListener("click", async () => {
-      const revision = ++alignmentRevision;
+      if (!workspace.cropping) return;
+      const isCurrent = edits.beginAsyncEdit("crop", () => manager === exportManager);
       autoAlign.disabled = true;
       try {
         const tilt = await analyzeOrientedPhotoTilt(decoded.image);
-        if (activeSessionId !== session.id || revision !== alignmentRevision || !workspace.cropping) {
-          return;
-        }
+        if (!isCurrent()) return;
         if (!tilt.applied) {
-          setStatus(
+          reportAlignment(
             `Auto align not applied: ${tilt.reason}`,
           );
           return;
         }
-        autoAlignUndoGeometry = clonePhotoGeometry(activePhotoGeometry);
-        activePhotoGeometry.straighteningDegrees = tilt.angle;
-        autoAlignApplied = true;
+        edits.preview.alignmentUndo = clonePhotoGeometry(edits.preview.geometry);
+        edits.preview.geometry.straighteningDegrees = tilt.angle;
         syncCropControls();
         renderPreview();
-        setStatus(
+        reportAlignment(
           `Auto align applied (${tilt.angle.toFixed(1)}°, ${(tilt.confidence * 100).toFixed(0)}% confidence).`,
         );
       } catch {
-        if (activeSessionId === session.id && revision === alignmentRevision) {
-          setStatus("The photo could not be analyzed for alignment.", true);
-        }
+        if (isCurrent()) reportAlignment("The photo could not be analyzed for alignment.");
       } finally {
-        autoAlign.disabled = false;
+        if (isCurrent()) autoAlign.disabled = false;
       }
     });
     undoAutoAlign.addEventListener("click", () => {
-      if (!autoAlignApplied) {
-        return;
-      }
-      activePhotoGeometry = clonePhotoGeometry(autoAlignUndoGeometry);
-      autoAlignApplied = false;
+      const undo = edits.preview.alignmentUndo;
+      if (!undo) return;
+      invalidateAlignment();
+      edits.preview.geometry = undo;
+      edits.preview.alignmentUndo = null;
       syncCropControls();
       renderPreview();
-      setStatus("Automatic alignment undone.");
+      reportAlignment("Automatic alignment undone.");
     });
-    cancelGeometry.addEventListener("click", () => workspace.closeCrop());
-    applyGeometry.addEventListener("click", () => {
-      alignmentRevision++;
-      workspace.closeCrop(true);
-      scheduleCurrentExport();
-    });
+    cancelGeometry.addEventListener("click", () => workspace.closeEdit("crop"));
+    applyGeometry.addEventListener("click", () => workspace.closeEdit("crop", true));
 
     const pointerPositions = new Map<number, { x: number; y: number }>();
     let pinchDistance = 0;
@@ -832,9 +856,10 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
         const [first, second] = [...pointerPositions.values()];
         const distance = Math.hypot(second.x - first.x, second.y - first.y);
         if (pinchDistance > 0) {
-          activePhotoGeometry.crop.scale = Math.min(
+          invalidateAlignment();
+          edits.preview.geometry.crop.scale = Math.min(
             1,
-            Math.max(0.1, activePhotoGeometry.crop.scale * (distance / pinchDistance)),
+            Math.max(0.1, edits.preview.geometry.crop.scale * (distance / pinchDistance)),
           );
           pinchDistance = distance;
           syncCropControls();
@@ -843,8 +868,9 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
       } else {
         const bounds = canvas.getBoundingClientRect();
         const scale = Math.min(bounds.width / canvas.width, bounds.height / canvas.height);
-        activePhotoGeometry.crop.x += (event.clientX - previous.x) / (canvas.width * scale);
-        activePhotoGeometry.crop.y += (event.clientY - previous.y) / (canvas.height * scale);
+        invalidateAlignment();
+        edits.preview.geometry.crop.x += (event.clientX - previous.x) / (canvas.width * scale);
+        edits.preview.geometry.crop.y += (event.clientY - previous.y) / (canvas.height * scale);
         syncCropControls();
         renderPreview();
       }
@@ -859,8 +885,6 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
 
     syncCropControls();
     syncTuneControls();
-    workspace.mount({ preview: canvas, onCropOpen, onCropCancel });
-    retryExport();
 
     const setComparison = (active: boolean): void => {
       comparingOriginal = active;
@@ -890,7 +914,20 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
         setComparison(false);
       }
     });
-    compareButton.addEventListener("blur", () => setComparison(false));
+    compareButton.addEventListener("blur", () => { if (comparingOriginal) setComparison(false); });
+
+    mountEditor({ preview: canvas }, edits, schedulePhotoExport, {
+      crop: syncCropControls,
+      tune: () => { lookSelect.value = "custom"; syncTuneControls(); },
+    }, (tool) => {
+      if (tool === "crop") {
+        invalidateAlignment();
+        pointerPositions.clear();
+        pinchDistance = 0;
+      }
+      if (comparingOriginal) setComparison(false);
+      else renderPreview();
+    });
 
     canvas.addEventListener("webglcontextlost", () => {
       setStatus("Graphics context lost. Waiting for the browser to restore it.", true);
@@ -902,7 +939,7 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
     });
 
   } catch (error) {
-    if (activeSessionId === session.id) {
+    if (manager === exportManager) {
       setStatus(
         error instanceof Error ? error.message : "The photo preview could not start.",
         true,
@@ -912,17 +949,16 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
 }
 
 async function setupVideoEditor(session: MediaSession): Promise<void> {
-  const presetLoad = await presetLoadPromise;
-  if (activeSessionId !== session.id) {
+  const manager = exportManager;
+  const [presetLoad] = await Promise.all([presetLoadPromise, pendingPresetSave]);
+  if (manager !== exportManager) {
     return;
   }
   if (!presetLoaded) {
     activeSavedPhotoSettings = clonePhotoStyleSettings(presetLoad.settings);
     presetLoaded = true;
   }
-  activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
-  activePhotoGeometry = createPhotoGeometry();
-  cropEditSnapshot = createPhotoGeometry();
+  const edits = new EditorEdits(activeSavedPhotoSettings);
 
   const canvas = document.createElement("canvas");
   canvas.className = "photo-preview";
@@ -948,31 +984,23 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
   const { crop: cropControls, tune: tuneControls } = workspace;
   tuneControls.append(compareButton);
 
-  exportManager = new ExportManager(async (exportSource, signal, onProgress) =>
-    exportVideoToMp4(
-      exportSource,
-      {
-        style: clonePhotoStyleSettings(activePhotoSettings),
-        geometry: clonePhotoGeometry(workspace.cropping ? cropEditSnapshot : activePhotoGeometry),
-        onProgress,
-      },
-      signal,
-    ),
-  );
-
   const videoWarning = detectVideoDynamicRangeWarning(session.name, session.type);
   const scheduleVideoExport = (): void => {
-    schedulePreparedExport(session, videoWarning ? "Ready to share. " + videoWarning : undefined);
+    const { style, geometry } = edits.snapshot();
+    schedulePreparedExport(session, (source, signal, onProgress) =>
+      exportVideoToMp4(source, { style, geometry, onProgress }, signal),
+      videoWarning ? "Ready to share. " + videoWarning : undefined,
+    );
   };
 
   try {
     await adapter.waitForReady();
-    if (activeSessionId !== session.id) {
+    if (manager !== exportManager) {
       adapter.dispose();
       return;
     }
   } catch (error) {
-    if (activeSessionId === session.id) {
+    if (manager === exportManager) {
       setStatus(error instanceof Error ? error.message : "The video could not be decoded.", true);
     }
     adapter.dispose();
@@ -994,7 +1022,7 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
       drawPhotoGeometryToCanvas(
         adapter.video,
         { width: adapter.video.videoWidth, height: adapter.video.videoHeight },
-        activePhotoGeometry,
+        edits.preview.geometry,
         geometryCanvas,
         Math.min(1200, maximumTextureSize),
       );
@@ -1002,7 +1030,7 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
       canvas.height = geometryCanvas.height;
       renderer.setSource(geometryCanvas, geometryCanvas.width, geometryCanvas.height);
       if (!renderer.render({
-        ...activePhotoSettings,
+        ...edits.preview.style,
         comparingOriginal,
       })) {
         setStatus("The video preview could not be rendered.", true);
@@ -1038,7 +1066,7 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
   };
 
   const settingsMatchSaved = (): boolean =>
-    JSON.stringify(activePhotoSettings) === JSON.stringify(activeSavedPhotoSettings);
+    JSON.stringify(edits.preview.style) === JSON.stringify(activeSavedPhotoSettings);
 
   const presetStatus = document.createElement("p");
   presetStatus.className = "preset-status";
@@ -1072,15 +1100,15 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
   tuneControls.append(strengthRow, strengthActions);
 
   const syncTuneControls = (): void => {
-    strengthInput.value = String(activePhotoSettings.strength);
-    strengthOutput.textContent = `${activePhotoSettings.strength}%`;
+    strengthInput.value = String(edits.preview.style.strength);
+    strengthOutput.textContent = `${edits.preview.style.strength}%`;
     for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
       const control = styleInputs.get(key);
       if (control) {
-        control.input.value = String(activePhotoSettings.style[key]);
+        control.input.value = String(edits.preview.style.style[key]);
         control.output.textContent = formatParameterValue(
           key,
-          activePhotoSettings.style[key],
+          edits.preview.style.style[key],
         );
       }
     }
@@ -1088,16 +1116,14 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
   };
 
   strengthInput.addEventListener("input", () => {
-    activePhotoSettings.strength = strengthInput.valueAsNumber;
+    edits.preview.style.strength = strengthInput.valueAsNumber;
     syncTuneControls();
     renderPreview();
-    scheduleVideoExport();
   });
   strengthReset.addEventListener("click", () => {
-    activePhotoSettings.strength = activeSavedPhotoSettings.strength;
+    edits.preview.style.strength = activeSavedPhotoSettings.strength;
     syncTuneControls();
     renderPreview();
-    scheduleVideoExport();
   });
 
   for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
@@ -1127,16 +1153,14 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
     tuneControls.append(row, actions);
     styleInputs.set(key, { input, output });
     input.addEventListener("input", () => {
-      activePhotoSettings.style[key] = input.valueAsNumber;
+      edits.preview.style.style[key] = input.valueAsNumber;
       syncTuneControls();
       renderPreview();
-      scheduleVideoExport();
     });
     reset.addEventListener("click", () => {
-      activePhotoSettings.style[key] = activeSavedPhotoSettings.style[key];
+      edits.preview.style.style[key] = activeSavedPhotoSettings.style[key];
       syncTuneControls();
       renderPreview();
-      scheduleVideoExport();
     });
   }
 
@@ -1154,25 +1178,11 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
   tuneControls.append(presetActions, presetStatus);
 
   resetAll.addEventListener("click", () => {
-    activePhotoSettings = clonePhotoStyleSettings(activeSavedPhotoSettings);
+    edits.preview.style = clonePhotoStyleSettings(activeSavedPhotoSettings);
     syncTuneControls();
     renderPreview();
-    scheduleVideoExport();
   });
-  savePreset.addEventListener("click", async () => {
-    savePreset.disabled = true;
-    try {
-      const settingsToSave = clonePhotoStyleSettings(activePhotoSettings);
-      await writeDefaultPreset(settingsToSave);
-      activeSavedPhotoSettings = clonePhotoStyleSettings(settingsToSave);
-      syncTuneControls();
-      setStatus("Current adjustments saved as the default.");
-    } catch {
-      setStatus("The default preset could not be saved.", true);
-    } finally {
-      savePreset.disabled = false;
-    }
-  });
+  bindSaveDefault(savePreset, edits, updatePresetStatus);
 
   const aspectSelect = document.createElement("select");
   aspectSelect.id = "video-crop-aspect";
@@ -1220,10 +1230,10 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
     button.type = "button";
     button.textContent = label;
     button.addEventListener("click", () => {
-      activePhotoGeometry.crop = {
-        ...activePhotoGeometry.crop,
-        x: activePhotoGeometry.crop.x + deltaX,
-        y: activePhotoGeometry.crop.y + deltaY,
+      edits.preview.geometry.crop = {
+        ...edits.preview.geometry.crop,
+        x: edits.preview.geometry.crop.x + deltaX,
+        y: edits.preview.geometry.crop.y + deltaY,
       };
       syncCropControls();
       renderPreview();
@@ -1270,63 +1280,51 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
   cropControls.append(cropGrid);
 
   const syncCropControls = (): void => {
-    aspectSelect.value = activePhotoGeometry.aspect;
-    straighteningInput.value = String(activePhotoGeometry.straighteningDegrees);
+    aspectSelect.value = edits.preview.geometry.aspect;
+    straighteningInput.value = String(edits.preview.geometry.straighteningDegrees);
     straighteningOutput.textContent =
-      `${activePhotoGeometry.straighteningDegrees.toFixed(1)}°`;
-    zoomInput.value = String(activePhotoGeometry.crop.scale);
-    zoomOutput.textContent = `${Math.round(activePhotoGeometry.crop.scale * 100)}%`;
+      `${edits.preview.geometry.straighteningDegrees.toFixed(1)}°`;
+    zoomInput.value = String(edits.preview.geometry.crop.scale);
+    zoomOutput.textContent = `${Math.round(edits.preview.geometry.crop.scale * 100)}%`;
   };
 
-  const onCropOpen = (): void => {
-    cropEditSnapshot = clonePhotoGeometry(activePhotoGeometry);
-    syncCropControls();
-  };
-  const onCropCancel = (): void => {
-    activePhotoGeometry = clonePhotoGeometry(cropEditSnapshot);
-    syncCropControls();
-    renderPreview();
-  };
   aspectSelect.addEventListener("change", () => {
-    activePhotoGeometry = setCropAspect(
-      activePhotoGeometry,
+    edits.preview.geometry = setCropAspect(
+      edits.preview.geometry,
       aspectSelect.value as CropAspect,
     );
     syncCropControls();
     renderPreview();
   });
   straighteningInput.addEventListener("input", () => {
-    activePhotoGeometry.straighteningDegrees = clampStraightening(
+    edits.preview.geometry.straighteningDegrees = clampStraightening(
       straighteningInput.valueAsNumber,
     );
     syncCropControls();
     renderPreview();
   });
   zoomInput.addEventListener("input", () => {
-    activePhotoGeometry.crop.scale = zoomInput.valueAsNumber;
+    edits.preview.geometry.crop.scale = zoomInput.valueAsNumber;
     syncCropControls();
     renderPreview();
   });
   rotateLeft.addEventListener("click", () => {
-    activePhotoGeometry = rotatePhotoGeometry(activePhotoGeometry, false);
+    edits.preview.geometry = rotatePhotoGeometry(edits.preview.geometry, false);
     syncCropControls();
     renderPreview();
   });
   rotateRight.addEventListener("click", () => {
-    activePhotoGeometry = rotatePhotoGeometry(activePhotoGeometry, true);
+    edits.preview.geometry = rotatePhotoGeometry(edits.preview.geometry, true);
     syncCropControls();
     renderPreview();
   });
   resetGeometry.addEventListener("click", () => {
-    activePhotoGeometry = createPhotoGeometry();
+    edits.preview.geometry = createPhotoGeometry();
     syncCropControls();
     renderPreview();
   });
-  cancelGeometry.addEventListener("click", () => workspace.closeCrop());
-  applyGeometry.addEventListener("click", () => {
-    workspace.closeCrop(true);
-    scheduleVideoExport();
-  });
+  cancelGeometry.addEventListener("click", () => workspace.closeEdit("crop"));
+  applyGeometry.addEventListener("click", () => workspace.closeEdit("crop", true));
 
   const setComparison = (active: boolean): void => {
     comparingOriginal = active;
@@ -1366,9 +1364,13 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
   syncCropControls();
   syncTuneControls();
   renderPreview();
-  workspace.mount({ preview: canvas, playback: adapter.video, onCropOpen, onCropCancel });
-  retryExport = scheduleVideoExport;
-  retryExport();
+  mountEditor({ preview: canvas, playback: adapter.video }, edits, scheduleVideoExport, {
+    crop: syncCropControls,
+    tune: syncTuneControls,
+  }, () => {
+    if (comparingOriginal) setComparison(false);
+    else renderPreview();
+  });
 }
 
 function releaseSession(): void {
@@ -1388,12 +1390,13 @@ function showSession(session: MediaSession): void {
   setStatus("Loading media...");
   updateActionButtons();
   const setup = session.type.startsWith("image/") ? setupPhotoEditor : setupVideoEditor;
+  const manager = exportManager;
   void setup(session).catch((error: unknown) => {
-    if (activeSessionId === session.id) {
+    if (manager === exportManager) {
       setStatus(error instanceof Error ? error.message : "The media preview could not start.", true);
     }
   });
-  history.replaceState(null, "", import.meta.env.BASE_URL + "session/" + session.id);
+  workspace.replaceLocation(import.meta.env.BASE_URL + "session/" + session.id);
 }
 
 async function restoreSession(): Promise<void> {
@@ -1408,7 +1411,7 @@ async function restoreSession(): Promise<void> {
     const session = await getSession(id);
     if (!session) {
       setStatus("This media session was discarded or is no longer stored.", true);
-      history.replaceState(null, "", import.meta.env.BASE_URL);
+      workspace.replaceLocation(import.meta.env.BASE_URL);
       return;
     }
     try {
@@ -1461,7 +1464,7 @@ discardButton.addEventListener("click", async () => {
     activeSessionId = null;
     workspace.hide();
     setStatus("Media session discarded.");
-    history.replaceState(null, "", import.meta.env.BASE_URL);
+    workspace.replaceLocation(import.meta.env.BASE_URL);
   } catch (error) {
     setStatus(storageErrorMessage(error), true);
   } finally {
@@ -1481,8 +1484,9 @@ retryExportButton.addEventListener("click", () => retryExport?.());
 
 shareButton.addEventListener("click", async () => {
   const manager = exportManager;
-  const { preparedFile } = manager.getState();
-  if (!preparedFile || sharing || changingSession) return;
+  const { revision } = manager.getState();
+  const preparedFile = getShareableFile();
+  if (!preparedFile) return;
   if (!canSharePreparedFile(preparedFile)) {
     setStatus("This browser cannot share the prepared file. Your session is still here.", true);
     return;
@@ -1490,11 +1494,15 @@ shareButton.addEventListener("click", async () => {
   if (!manager.startShare()) return;
   sharing = true;
   updateActionButtons();
+  const isCurrentShare = (): boolean =>
+    manager === exportManager && manager.getState().revision === revision;
   try {
     await navigator.share({ files: [preparedFile], title: preparedFile.name });
+    if (!isCurrentShare()) return;
     manager.finishShare();
     setStatus("Share complete.");
   } catch (error) {
+    if (!isCurrentShare()) return;
     if (error instanceof DOMException && error.name === "AbortError") {
       manager.finishShare();
       setStatus("Share cancelled.");

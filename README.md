@@ -14,7 +14,9 @@ Make everyday mobile media look the way I like, with as little interaction as po
 4. Optionally adjust style strength, individual settings, rotation or crop.
 5. Tap **Share** as soon as background preparation finishes. No edit, preset selection, or download is needed.
 
-The active workspace keeps the media visible while **Crop**, **Tune**, or **More** is open. Use **More** for photo destination export, preferences, replacement, or discard. Leaving Crop without applying returns to the last applied framing. Sharing, cancelling the share sheet, or encountering a share error does not discard the source. If file sharing is unavailable, the app reports it and does not download a copy.
+The active workspace keeps the media visible while **Crop**, **Tune**, or **More** is open. Crop and Tune preview edits without preparing a new file. **Apply** commits the edits; **Cancel**, Escape, Back, or switching tools discards them. Share is disabled while a draft is open. Cancelling a draft or applying unchanged settings reuses any prepared file.
+
+Use **More** for photo destination export, preferences, replacement, or discard. **Save as default** saves only applied Tune settings. Cancelling or failing to share keeps the source and prepared file available for retry. If file sharing is unavailable, the app reports it and does not download a copy.
 
 ## Principles
 
