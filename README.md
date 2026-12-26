@@ -12,7 +12,9 @@ Make everyday mobile media look the way I like, with as little interaction as po
 2. Share one file to the installed PWA (or pick a file manually).
 3. Automatically apply the personal style and, for photos, confidently detected straightening with a safe crop.
 4. Optionally adjust style strength, individual settings, rotation or crop.
-5. Share the processed file through Android's native share sheet, or save it locally.
+5. Tap **Share** as soon as background preparation finishes. No edit, preset selection, or download is needed.
+
+The active workspace keeps the media visible while **Crop**, **Tune**, or **More** is open. Use **More** for photo destination export, preferences, replacement, or discard. Leaving Crop without applying returns to the last applied framing. Sharing, cancelling the share sheet, or encountering a share error does not discard the source. If file sharing is unavailable, the app reports it and does not download a copy.
 
 ## Principles
 
@@ -35,11 +37,11 @@ Vite + TypeScript; native DOM and Web Components where useful; Embla tokens/comp
 
 Photo geometry uses browser-oriented decoded source pixels as its coordinate system. Preview and export apply clockwise 90-degree turns, fine straightening around the source center, and the selected crop, in that order. Crop coordinates stay inside the valid, unblanked image content. Export uses the selected crop at its natural available resolution without intentional upscaling.
 
-Photo Tune offers interpretations inspired by Gold 200, Portra 400 and Superia 400, plus neutral rendering. Strength and film controls are adjustable and can be saved as the default. Grain is deterministic at the rendered resolution; preview and export may have different grain patterns because their resolutions differ.
+Photo Tune offers interpretations inspired by Gold 200, Portra 400 and Superia 400, plus neutral rendering. Strength and film controls are adjustable and can be saved as the default. Grain is deterministic at the rendered resolution; preview and export may have different grain patterns because their resolutions differ. Preset development is deferred; the workspace uses the existing presets and saved defaults.
 
-Destination export prepares a centered crop inside the current photo crop for Snapchat or Instagram. Aspect, maximum dimensions, JPEG quality and sharpening are adjustable; small images are not upscaled. The editor preview shows the current crop, not the additional destination crop. Use Share or Save after preparation. The browser's share sheet does not guarantee a particular app.
+Destination export prepares a centered crop inside the current photo crop for Snapchat or Instagram. Aspect, maximum dimensions, JPEG quality and sharpening are adjustable; small images are not upscaled. The editor preview shows the current crop, not the additional destination crop. Share after preparation. The browser's share sheet does not guarantee a particular app.
 
-Photo import analyzes a downscaled copy for strong, consistent near-horizontal or near-vertical edge directions. The automatic correction is applied only above a 68% confidence threshold and is limited to 5 degrees. Weak, diagonal, conflicting, low-detail, or out-of-range evidence is unchanged. The Crop panel provides Auto align, Undo auto align, Reset, and a setting to disable automatic alignment. This analysis is photo-only and never runs on video frames.
+Photo import analyzes a downscaled copy for strong, consistent near-horizontal or near-vertical edge directions. The automatic correction is applied only above a 68% confidence threshold and is limited to 5 degrees. Weak, diagonal, conflicting, low-detail, or out-of-range evidence is unchanged. Crop provides Auto align, Undo auto align, and Reset. Disable alignment on import under **More → Preferences**. This analysis is photo-only and never runs on video frames.
 
 ## First release
 
@@ -97,3 +99,11 @@ To test installation on Android:
 6. Disable network access and open the installed app or an in-scope URL. Confirm the shell loads offline.
 
 Manual checks require a real device for install prompts and Chrome behavior. HTTPS certificates and browser engagement rules can vary.
+
+### Installed workspace checks on Pixel 9
+
+- From the camera or gallery, share a portrait photo and a landscape photo into the installed app. Also try the in-app picker. Confirm the saved look and any confident alignment apply automatically, and **Share** enables without entering a tool.
+- With each photo, rotate the phone between portrait and landscape. Open Crop, Tune, and More. Check that the entire preview remains fitted, does not move between modes, and long controls scroll inside their panel without scrolling the page. With a keyboard, check focus on open, Escape, and Crop Apply/Cancel.
+- Open the native share sheet, cancel, retry, and share to a receiving app. Check that the source remains available, the received file includes applied edits, and no copy appears in Downloads.
+- Relaunch the session offline. Verify that the preview and background preparation still work. Try an invalid import and confirm an error, then replace or discard the current media and check that the import view returns after discard.
+- Import a short video. Check the bounded playback controls, encoding progress, Cancel export and Retry export, and confirm that the shared MP4 plays with audio. Destination export should be shown only for photos.

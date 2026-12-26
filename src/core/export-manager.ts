@@ -76,12 +76,7 @@ export class ExportManager {
   }
 
   cancel(): ExportState {
-    if (this.preparationController) {
-      this.preparationController.abort();
-      this.preparationController = null;
-    }
-    this.invalidate();
-    return this.state;
+    return this.invalidate();
   }
 
   schedule(
@@ -91,10 +86,14 @@ export class ExportManager {
     onProgress?: (progress: number) => void,
   ): ExportState {
     this.invalidate();
+    this.state = { ...this.state, phase: "preparing" };
     this.progressCallback = onProgress ?? null;
     this.preparationTimer = setTimeout(() => {
       this.preparationTimer = null;
-      void this.prepare(source).then((state) => onComplete?.(state));
+      const revision = this.state.revision + 1;
+      void this.prepare(source).then((state) => {
+        if (this.state.revision === revision) onComplete?.(state);
+      });
     }, delayMilliseconds);
     return this.state;
   }
@@ -187,7 +186,7 @@ export class ExportManager {
     if (this.state.phase === "sharing") {
       this.state = {
         ...this.state,
-        phase: "error",
+        phase: "ready",
         errorMessage: message,
       };
     }
