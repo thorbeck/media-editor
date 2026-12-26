@@ -18,8 +18,8 @@
     "vitest": "^4.1.12"
   },
   "dependencies": {
-    "@thorbeck/embla": "^2.2.1",
+    "@thorbeck/embla": "^2.2.11",
     "mediabunny": "^1.66.5"
   },
-  "version": "0.0.2"
+  "version": "0.0.3"
 }
