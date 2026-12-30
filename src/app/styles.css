@@ -196,6 +196,7 @@ summary:focus-visible,
 }
 
 .editor-region {
+  position: relative;
   grid-area: stage;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
@@ -507,4 +508,140 @@ summary:focus-visible,
   .import-button {
     min-width: 10rem;
   }
+}
+
+/* Photo crop keeps its actions outside the scrollable options. */
+.workspace:has(.crop-surface:not([hidden])) {
+  grid-template:
+    "header" auto
+    "stage" minmax(0, 1fr)
+    "status" 3rem
+    "inspector" min(43dvh, 14rem)
+    "dock" auto / minmax(0, 1fr);
+}
+
+@media (orientation: landscape) and (min-width: 36rem), (min-width: 56rem) {
+  .workspace:has(.crop-surface:not([hidden])) {
+    grid-template:
+      "header header" auto
+      "stage inspector" minmax(0, 1fr)
+      "status dock" 3rem / minmax(0, 1fr) minmax(16rem, 36%);
+  }
+}
+
+.workspace:has(.crop-surface:not([hidden])) #crop-panel {
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0.375rem;
+  overflow: hidden;
+}
+
+.photo-crop-options {
+  display: grid;
+  align-content: start;
+  gap: 0.25rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0.25rem;
+}
+
+.photo-crop-options .crop-action-row {
+  gap: 0.375rem;
+}
+
+.photo-crop-options p {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.photo-crop-footer {
+  justify-content: flex-end;
+  padding: 0.25rem;
+}
+
+.photo-crop-angle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 3.25rem;
+  gap: 0.5rem;
+  align-items: center;
+  font-size: 0.875rem;
+}
+
+.photo-crop-angle output {
+  grid-column: 3;
+  grid-row: 1;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.photo-crop-angle input {
+  grid-column: 2;
+  grid-row: 1;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.photo-crop-options :focus-visible {
+  outline: 3px solid var(--embla-color-focus-ring);
+  outline-offset: 1px;
+}
+
+
+.crop-surface {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+}
+
+.crop-image-area,
+.crop-frame {
+  position: absolute;
+}
+
+.crop-image-area {
+  overflow: hidden;
+}
+
+.crop-frame {
+  --crop-grid-line: rgb(255 255 255 / 0.6);
+  outline: 1px solid white;
+  outline-offset: -1px;
+  box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.62);
+  background:
+    linear-gradient(var(--crop-grid-line), var(--crop-grid-line)) 33.333% 0 / 1px 100%,
+    linear-gradient(var(--crop-grid-line), var(--crop-grid-line)) 66.667% 0 / 1px 100%,
+    linear-gradient(var(--crop-grid-line), var(--crop-grid-line)) 0 33.333% / 100% 1px,
+    linear-gradient(var(--crop-grid-line), var(--crop-grid-line)) 0 66.667% / 100% 1px;
+  background-repeat: no-repeat;
+}
+
+.crop-frame:focus-within {
+  outline: 2px solid var(--embla-color-focus-ring);
+}
+
+.crop-handle {
+  --handle-x: 50%;
+  --handle-y: 50%;
+  position: absolute;
+  left: var(--handle-x);
+  top: var(--handle-y);
+  transform: translate(-50%, -50%);
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid rgb(0 0 0 / 0.65);
+  border-radius: 50%;
+  background: white;
+}
+
+.crop-handle[data-x="-1"] { --handle-x: 0%; }
+.crop-handle[data-x="1"] { --handle-x: 100%; }
+.crop-handle[data-y="-1"] { --handle-y: 0%; }
+.crop-handle[data-y="1"] { --handle-y: 100%; }
+
+.crop-handle[data-x="0"][data-y="0"]:not(:focus-visible) {
+  opacity: 0;
 }

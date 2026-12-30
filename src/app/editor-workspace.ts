@@ -1,3 +1,4 @@
+import type { CropSurface } from "./crop-surface";
 import type { EditTool } from "./editor-edits";
 
 type WorkspaceMode = EditTool | "more";
@@ -5,6 +6,7 @@ type WorkspaceMode = EditTool | "more";
 interface WorkspaceMedia {
   preview: HTMLCanvasElement;
   playback?: HTMLVideoElement;
+  cropSurface?: CropSurface;
   onEditOpen: (tool: EditTool) => void;
   onEditClose: (tool: EditTool, apply: boolean) => void;
 }
@@ -71,7 +73,9 @@ export class EditorWorkspace {
 
   mount(media: WorkspaceMedia): void {
     this.media = media;
-    this.stage.replaceChildren(media.preview, ...(media.playback ? [media.playback] : []));
+    this.stage.replaceChildren(media.preview);
+    if (media.playback) this.stage.append(media.playback);
+    if (media.cropSurface) this.stage.append(media.cropSurface.element);
     this.tools.crop.button.disabled = false;
     this.tools.tune.button.disabled = false;
     this.destinationMenu.hidden = !this.destination.hasChildNodes();
@@ -95,6 +99,7 @@ export class EditorWorkspace {
   }
 
   private reset(): void {
+    this.media?.cropSurface?.hide();
     this.media = null;
     this.setMode(null, { focus: false });
     this.stage.replaceChildren();
@@ -154,7 +159,10 @@ export class EditorWorkspace {
       tool.panel.hidden = false;
       tool.panel.scrollTop = 0;
       if (next !== "more") this.media?.onEditOpen(next);
-      if (focus) tool.panel.focus({ preventScroll: true });
+      if (focus) {
+        if (next === "crop" && this.media?.cropSurface) this.media.cropSurface.focus();
+        else tool.panel.focus({ preventScroll: true });
+      }
     } else if (previous && focus) {
       this.tools[previous].button.focus();
     }
