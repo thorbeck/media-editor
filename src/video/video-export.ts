@@ -34,7 +34,8 @@ export interface VideoExportOptions {
 export function fitVideoExportSize(
   naturalSize: Size,
 ): Size {
-  if (naturalSize.width <= 0 || naturalSize.height <= 0) {
+  if (!Number.isFinite(naturalSize.width) || !Number.isFinite(naturalSize.height) ||
+      naturalSize.width <= 0 || naturalSize.height <= 0) {
     throw new VideoExportError("The selected video has no usable dimensions.");
   }
 
@@ -46,13 +47,10 @@ export function fitVideoExportSize(
     maximumWidth / naturalSize.width,
     maximumHeight / naturalSize.height,
   );
-  let width = Math.max(2, Math.round(naturalSize.width * scale));
-  let height = Math.max(2, Math.round(naturalSize.height * scale));
-  if (width % 2 !== 0) {
-    width -= 1;
-  }
-  if (height % 2 !== 0) {
-    height -= 1;
+  const width = Math.floor(Math.round(naturalSize.width * scale) / 2) * 2;
+  const height = Math.floor(Math.round(naturalSize.height * scale) / 2) * 2;
+  if (width < 2 || height < 2) {
+    throw new VideoExportError("The selected crop is too small to encode without upscaling. Try a larger crop.");
   }
   return { width, height };
 }
