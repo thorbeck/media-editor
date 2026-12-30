@@ -5,6 +5,7 @@ type WorkspaceMode = EditTool | "more";
 
 interface WorkspaceMedia {
   preview: HTMLCanvasElement;
+  comparison: HTMLButtonElement;
   playback?: HTMLElement;
   cropSurface?: CropSurface;
   onEditOpen: (tool: EditTool) => void;
@@ -75,7 +76,7 @@ export class EditorWorkspace {
     this.media = media;
     const previewStage = document.createElement("div");
     previewStage.className = "preview-stage";
-    previewStage.append(media.preview);
+    previewStage.append(media.preview, media.comparison);
     if (media.cropSurface) previewStage.append(media.cropSurface.element);
     this.stage.replaceChildren(previewStage);
     if (media.playback) this.stage.append(media.playback);

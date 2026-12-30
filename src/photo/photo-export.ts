@@ -8,6 +8,7 @@ import {
   getRotatedSourceSize,
   getStraightenedCanvasSize,
   type PhotoGeometry,
+  type Size,
 } from "./photo-geometry";
 
 export async function decodePhoto(
@@ -33,6 +34,26 @@ export async function decodePhoto(
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+/** Use the full-resolution crop layout even when drawing from a scaled preview. */
+export function drawPhotoDestination(
+  source: HTMLCanvasElement,
+  target: HTMLCanvasElement,
+  naturalSize: Size,
+  profile: PhotoExportProfile,
+  maximumDimension = Infinity,
+): void {
+  const { crop, size } = getExportLayout(naturalSize, profile);
+  const fitted = fitWithin(size.width, size.height, maximumDimension);
+  target.width = fitted.width;
+  target.height = fitted.height;
+  const context = target.getContext("2d");
+  if (!context) throw new GpuRendererError("The browser could not prepare the export crop.");
+  const scaleX = source.width / naturalSize.width;
+  const scaleY = source.height / naturalSize.height;
+  context.drawImage(source, crop.x * scaleX, crop.y * scaleY, crop.width * scaleX, crop.height * scaleY,
+    0, 0, target.width, target.height);
 }
 
 export async function renderPhotoToBlob(
@@ -69,14 +90,8 @@ export async function renderPhotoToBlob(
   }
   let renderSource = sourceCanvas;
   if (profile) {
-    const layout = getExportLayout(sourceCanvas, profile);
     renderSource = document.createElement("canvas");
-    renderSource.width = layout.size.width;
-    renderSource.height = layout.size.height;
-    const context = renderSource.getContext("2d");
-    if (!context) throw new GpuRendererError("The browser could not prepare the export crop.");
-    context.drawImage(sourceCanvas, layout.crop.x, layout.crop.y, layout.crop.width, layout.crop.height,
-      0, 0, layout.size.width, layout.size.height);
+    drawPhotoDestination(sourceCanvas, renderSource, naturalSize, profile);
   }
   const canvas = document.createElement("canvas");
   canvas.width = renderSource.width;

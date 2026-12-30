@@ -3,6 +3,7 @@ import { EditorEdits, type EditTool } from "./editor-edits";
 import { straightenCrop, turnCrop } from "./crop-interaction";
 import { CropSurface } from "./crop-surface";
 import { bindVideoPlayback } from "./video-playback";
+import { bindTune } from "./tune-controls";
 import { EditorWorkspace } from "./editor-workspace";
 import {
   cleanupAbandonedSessions,
@@ -13,16 +14,10 @@ import {
 import { importMediaFile, parseSessionId, storageErrorMessage } from "../core/media-import";
 import { ExportManager, type BuildExportFile, type ExportSource } from "../core/export-manager";
 import { WebGlPhotoRenderer } from "../photo/photo-renderer";
-import { decodePhoto, renderPhotoToBlob } from "../photo/photo-export";
+import { decodePhoto, drawPhotoDestination, renderPhotoToBlob } from "../photo/photo-export";
 import {
   clonePhotoStyleSettings,
   createDefaultStyleSettings,
-  FILM_PRESETS,
-  FILM_RANGES,
-  PHOTO_STYLE_RANGES,
-  NEUTRAL_PHOTO_STYLE,
-  type FilmSettings,
-  type PhotoStyle,
 } from "../photo/style-config";
 import { DESTINATION_PROFILES, type ExportAspect, type PhotoExportProfile } from "../photo/export-profile";
 import { readDefaultPreset, writeDefaultPreset } from "../core/preset-store";
@@ -32,6 +27,7 @@ import {
   clonePhotoGeometry,
   createPhotoGeometry,
   drawPhotoGeometryToCanvas,
+  getNaturalCropSize,
   resolveCropRect,
   setCropRect,
   type PhotoGeometry,
@@ -135,7 +131,7 @@ function schedulePreparedExport(
 }
 
 function mountEditor(
-  media: { preview: HTMLCanvasElement; playback?: HTMLElement; cropSurface?: CropSurface },
+  media: { preview: HTMLCanvasElement; playback?: HTMLElement; cropSurface?: CropSurface; comparison: HTMLButtonElement },
   edits: EditorEdits,
   scheduleExport: () => void,
   sync: Record<EditTool, () => void>,
@@ -157,11 +153,12 @@ function mountEditor(
   scheduleExport();
 }
 
-function bindSaveDefault(
-  button: HTMLButtonElement,
-  edits: EditorEdits,
-  updatePresetStatus: () => void,
-): void {
+function bindSaveDefault(edits: EditorEdits): void {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "workspace-button";
+  button.textContent = "Save as default";
+  workspace.presetPreferences.append(button);
   const manager = exportManager;
   button.addEventListener("click", () => {
     const settings = edits.snapshot().style;
@@ -171,7 +168,6 @@ function bindSaveDefault(
         await writeDefaultPreset(settings);
         activeSavedPhotoSettings = settings;
         if (manager === exportManager) {
-          updatePresetStatus();
           setStatus("Applied settings saved as the default.");
         }
       } catch {
@@ -431,11 +427,16 @@ function bindCropTool(
 }
 
 function bindComparison(
-  compareButton: HTMLButtonElement,
   renderComparison: (active: boolean) => void,
-): () => boolean {
+): { button: HTMLButtonElement; clear: () => boolean } {
+  const compareButton = document.createElement("button");
+  compareButton.type = "button";
+  compareButton.className = "compare-original";
+  compareButton.textContent = "Hold to see original";
+  compareButton.setAttribute("aria-pressed", "false");
   let comparingOriginal = false;
   const setComparison = (active: boolean): void => {
+    if (comparingOriginal === active) return;
     comparingOriginal = active;
     compareButton.setAttribute("aria-pressed", String(active));
     compareButton.classList.toggle("is-active", active);
@@ -443,7 +444,7 @@ function bindComparison(
   };
 
   compareButton.addEventListener("pointerdown", (event) => {
-    event.preventDefault();
+    if (!event.isPrimary || event.button !== 0) return;
     compareButton.setPointerCapture(event.pointerId);
     setComparison(true);
   });
@@ -463,13 +464,15 @@ function bindComparison(
       setComparison(false);
     }
   });
-  compareButton.addEventListener("blur", () => { if (comparingOriginal) setComparison(false); });
+  compareButton.addEventListener("blur", () => setComparison(false));
 
-
-  return () => {
-    if (!comparingOriginal) return false;
-    setComparison(false);
-    return true;
+  return {
+    button: compareButton,
+    clear() {
+      if (!comparingOriginal) return false;
+      setComparison(false);
+      return true;
+    },
   };
 }
 
@@ -496,14 +499,7 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
   canvas.className = "photo-preview";
   canvas.setAttribute("aria-label", `Styled preview of ${session.name}`);
 
-  const compareButton = document.createElement("button");
-  compareButton.type = "button";
-  compareButton.className = "compare-original";
-  compareButton.textContent = "Hold to see original";
-  compareButton.setAttribute("aria-pressed", "false");
 
-  const tuneControls = workspace.tune;
-  tuneControls.append(compareButton);
   const exportControls = workspace.destination;
 
   try {
@@ -529,6 +525,7 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
     activePhotoRenderer = renderer;
     const maximumTextureSize = renderer.getMaximumTextureSize();
     const previewGeometryCanvas = document.createElement("canvas");
+    const destinationCanvas = document.createElement("canvas");
     const sourceSize = { width: decoded.width, height: decoded.height };
 
     const updateGeometryPreview = (): void => {
@@ -540,13 +537,14 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
         Math.min(1200, maximumTextureSize),
         workspace.cropping ? "full" : "crop",
       );
-      canvas.width = previewGeometryCanvas.width;
-      canvas.height = previewGeometryCanvas.height;
-      renderer.setSource(
-        previewGeometryCanvas,
-        previewGeometryCanvas.width,
-        previewGeometryCanvas.height,
-      );
+      const source = exportProfile && !workspace.cropping ? destinationCanvas : previewGeometryCanvas;
+      if (source === destinationCanvas && exportProfile) {
+        drawPhotoDestination(previewGeometryCanvas, source,
+          getNaturalCropSize(sourceSize, edits.preview.geometry), exportProfile, Math.min(1200, maximumTextureSize));
+      }
+      canvas.width = source.width;
+      canvas.height = source.height;
+      renderer.setSource(source, source.width, source.height);
     };
 
     let comparingOriginal = false;
@@ -554,6 +552,7 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
       updateGeometryPreview();
       if (!renderer.render({
         ...edits.preview.style,
+        sharpening: workspace.cropping || comparingOriginal ? undefined : exportProfile?.sharpening,
         comparingOriginal,
       })) {
         setStatus("The photo preview could not be rendered.", true);
@@ -571,56 +570,6 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
       });
     };
 
-    const lookLabel = document.createElement("label");
-    lookLabel.textContent = "Film-inspired look ";
-    const lookSelect = document.createElement("select");
-    lookSelect.setAttribute("aria-label", "Film-inspired look");
-    for (const [value, label] of [["custom", "Current settings"], ["neutral", "Neutral"], ...Object.entries(FILM_PRESETS).map(([key, preset]) => [key, preset.label])]) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = label;
-      lookSelect.append(option);
-    }
-    lookLabel.append(lookSelect);
-    tuneControls.append(lookLabel);
-    const filmControls = document.createElement("div");
-    tuneControls.append(filmControls);
-    const filmInputs = new Map<keyof FilmSettings, HTMLInputElement>();
-    for (const key of Object.keys(FILM_RANGES) as (keyof FilmSettings)[]) {
-      const labels: Record<keyof FilmSettings, string> = {
-        fade: "Lifted blacks", rolloff: "Highlight roll-off", shadowTint: "Shadow tint",
-        highlightTint: "Highlight tint", grain: "Grain", halation: "Halation",
-      };
-      const label = document.createElement("label");
-      label.className = "tune-row";
-      label.textContent = labels[key];
-      const slider = document.createElement("input");
-      slider.type = "range";
-      slider.min = String(FILM_RANGES[key][0]);
-      slider.max = String(FILM_RANGES[key][1]);
-      slider.step = "0.001";
-      slider.setAttribute("aria-label", labels[key]);
-      label.append(slider);
-      filmControls.append(label);
-      filmInputs.set(key, slider);
-      slider.addEventListener("input", () => {
-        if (!edits.preview.style.film) return;
-        edits.preview.style.film[key] = slider.valueAsNumber;
-        updatePresetStatus();
-        renderPreview();
-      });
-    }
-    lookSelect.addEventListener("change", () => {
-      if (lookSelect.value === "custom") return;
-      edits.preview.style = lookSelect.value === "neutral"
-        ? { style: { ...NEUTRAL_PHOTO_STYLE }, strength: 100 }
-        : clonePhotoStyleSettings(FILM_PRESETS[lookSelect.value].settings);
-      syncTuneControls();
-      renderPreview();
-    });
-
-    const profileNote = document.createElement("p");
-    profileNote.textContent = "Prepare a centered crop for sharing. Choose the receiving app in the share sheet.";
     const profileAspect = document.createElement("select");
     profileAspect.setAttribute("aria-label", "Export aspect ratio");
     for (const value of ["current", "1:1", "4:5", "9:16", "16:9"]) {
@@ -672,206 +621,55 @@ async function setupPhotoEditor(session: MediaSession): Promise<void> {
         exportProfile[key] = Math.min(max, Math.max(min, value));
         field.value = String(exportProfile[key]);
       }
+      renderPreview();
       schedulePhotoExport();
     };
     profileAspect.addEventListener("change", changeProfile);
     for (const field of profileInputs.values()) field.addEventListener("change", changeProfile);
-    const profileActions = document.createElement("div");
-    profileActions.className = "crop-action-row";
-    for (const destination of ["snapchat", "instagram"] as const) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = `Prepare for ${destination === "snapchat" ? "Snapchat" : "Instagram"}`;
-      button.addEventListener("click", () => {
-        exportProfile = { ...DESTINATION_PROFILES[destination] };
-        profileFieldsContainer.hidden = false;
-        syncProfile();
-        schedulePhotoExport();
-      });
-      profileActions.append(button);
-    }
-    const clearProfile = document.createElement("button");
-    clearProfile.type = "button";
-    clearProfile.textContent = "Use current crop";
-    clearProfile.addEventListener("click", () => {
-      exportProfile = undefined;
-      profileFieldsContainer.hidden = true;
+
+    const destinationLabel = document.createElement("label");
+    destinationLabel.textContent = "Destination profile";
+    const destination = document.createElement("select");
+    destination.add(new Option("Use current crop", ""));
+    destination.add(new Option("Snapchat", "snapchat"));
+    destination.add(new Option("Instagram", "instagram"));
+    destinationLabel.append(destination);
+
+    const advanced = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Advanced settings";
+    advanced.append(summary, profileFieldsContainer);
+    advanced.hidden = true;
+    destination.addEventListener("change", () => {
+      const key = destination.value as keyof typeof DESTINATION_PROFILES | "";
+      exportProfile = key ? { ...DESTINATION_PROFILES[key] } : undefined;
+      advanced.hidden = !exportProfile;
+      if (!exportProfile) advanced.open = false;
+      syncProfile();
+      renderPreview();
       schedulePhotoExport();
     });
-    profileActions.append(clearProfile);
-    profileFieldsContainer.hidden = true;
-    exportControls.append(profileNote, profileActions, profileFieldsContainer);
+    exportControls.append(destinationLabel, advanced);
 
-    const parameterLabels: Readonly<Record<keyof PhotoStyle, string>> = {
-      exposure: "Exposure",
-      contrast: "Contrast",
-      saturation: "Saturation",
-      vibrance: "Vibrance",
-      warmth: "Warmth",
-      shadows: "Shadows",
-      highlights: "Highlights",
-      localContrast: "Local contrast",
-    };
-    const styleInputs = new Map<
-      keyof PhotoStyle,
-      { input: HTMLInputElement; output: HTMLOutputElement }
-    >();
-
-    const formatParameterValue = (key: keyof PhotoStyle, value: number): string => {
-      if (key === "localContrast") {
-        return value.toFixed(2);
-      }
-      if (value > 0) {
-        return `+${value.toFixed(2)}`;
-      }
-      return value.toFixed(2);
-    };
-
-    const settingsMatchSaved = (): boolean =>
-      JSON.stringify(edits.preview.style) === JSON.stringify(activeSavedPhotoSettings);
-
-    const updatePresetStatus = (): void => {
-      presetStatus.textContent = settingsMatchSaved()
-        ? "Using saved default"
-        : "Unsaved session adjustments";
-    };
-
-    const syncTuneControls = (): void => {
-      strengthInput.value = String(edits.preview.style.strength);
-      strengthOutput.textContent = `${edits.preview.style.strength}%`;
-      for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
-        const control = styleInputs.get(key);
-        if (control) {
-          control.input.value = String(edits.preview.style.style[key]);
-          control.output.textContent = formatParameterValue(
-            key,
-            edits.preview.style.style[key],
-          );
-        }
-      }
-      filmControls.hidden = !edits.preview.style.film;
-      for (const [key, slider] of filmInputs) slider.value = String(edits.preview.style.film?.[key] ?? 0);
-      updatePresetStatus();
-    };
-
-    const strengthRow = document.createElement("label");
-    strengthRow.className = "tune-row";
-    strengthRow.htmlFor = "photo-strength";
-    const strengthName = document.createElement("span");
-    strengthName.textContent = "Strength";
-    const strengthInput = document.createElement("input");
-    strengthInput.id = "photo-strength";
-    strengthInput.type = "range";
-    strengthInput.min = "0";
-    strengthInput.max = "100";
-    strengthInput.step = "1";
-    strengthInput.setAttribute("aria-label", "Style strength");
-    const strengthOutput = document.createElement("output");
-    strengthOutput.htmlFor = strengthInput.id;
-    const strengthReset = document.createElement("button");
-    strengthReset.type = "button";
-    strengthReset.className = "tune-reset";
-    strengthReset.textContent = "Reset";
-    strengthReset.setAttribute("aria-label", "Reset style strength");
-    strengthRow.append(strengthName, strengthInput, strengthOutput);
-    const strengthActions = document.createElement("div");
-    strengthActions.className = "tune-row-actions";
-    strengthActions.append(strengthReset);
-    tuneControls.append(strengthRow, strengthActions);
-
-    strengthInput.addEventListener("input", () => {
-      edits.preview.style.strength = strengthInput.valueAsNumber;
-      strengthOutput.textContent = `${edits.preview.style.strength}%`;
-      updatePresetStatus();
-      renderPreview();
-    });
-    strengthReset.addEventListener("click", () => {
-      edits.preview.style.strength = activeSavedPhotoSettings.strength;
-      syncTuneControls();
-      renderPreview();
-    });
-
-    for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
-      const [minimum, maximum] = PHOTO_STYLE_RANGES[key];
-      const row = document.createElement("label");
-      row.className = "tune-row";
-      row.htmlFor = `photo-${key}`;
-      const name = document.createElement("span");
-      name.textContent = parameterLabels[key];
-      const input = document.createElement("input");
-      input.id = `photo-${key}`;
-      input.type = "range";
-      input.min = String(minimum);
-      input.max = String(maximum);
-      input.step = key === "localContrast" ? "0.01" : "0.01";
-      input.setAttribute("aria-label", parameterLabels[key]);
-      const output = document.createElement("output");
-      output.htmlFor = input.id;
-      const reset = document.createElement("button");
-      reset.type = "button";
-      reset.className = "tune-reset";
-      reset.textContent = "Reset";
-      reset.setAttribute("aria-label", `Reset ${parameterLabels[key].toLowerCase()}`);
-      row.append(name, input, output);
-      const actions = document.createElement("div");
-      actions.className = "tune-row-actions";
-      actions.append(reset);
-      tuneControls.append(row, actions);
-      styleInputs.set(key, { input, output });
-
-      input.addEventListener("input", () => {
-        edits.preview.style.style[key] = input.valueAsNumber;
-        output.textContent = formatParameterValue(key, input.valueAsNumber);
-        updatePresetStatus();
-        renderPreview();
-      });
-      reset.addEventListener("click", () => {
-        edits.preview.style.style[key] = activeSavedPhotoSettings.style[key];
-        syncTuneControls();
-        renderPreview();
-      });
-    }
-
-    const presetActions = document.createElement("div");
-    presetActions.className = "preset-actions";
-    const resetAll = document.createElement("button");
-    resetAll.type = "button";
-    resetAll.textContent = "Reset all";
-    const savePreset = document.createElement("button");
-    savePreset.type = "button";
-    savePreset.className = "save-default";
-    savePreset.textContent = "Save as default";
-    const presetStatus = document.createElement("p");
-    presetStatus.className = "preset-status";
-    presetStatus.setAttribute("aria-live", "polite");
-    presetActions.append(resetAll);
-    workspace.presetPreferences.append(savePreset);
-    tuneControls.append(presetActions, presetStatus);
-
-    resetAll.addEventListener("click", () => {
-      edits.preview.style = clonePhotoStyleSettings(activeSavedPhotoSettings);
-      lookSelect.value = "custom";
-      syncTuneControls();
-      renderPreview();
-    });
-    bindSaveDefault(savePreset, edits, updatePresetStatus);
+    const syncTuneControls = bindTune(workspace.tune, edits, () => activeSavedPhotoSettings, renderPreview, true);
+    bindSaveDefault(edits);
 
     const cropTool = bindCropTool(
       canvas, sourceSize, edits, renderPreview, () => manager === exportManager,
       () => analyzeOrientedPhotoTilt(decoded.image),
     );
     syncTuneControls();
-    const clearComparison = bindComparison(compareButton, (active) => {
-      comparingOriginal = active;
+    const comparison = bindComparison((active) => {
+    comparingOriginal = active;
       renderPreview();
     });
 
-    mountEditor({ preview: canvas, cropSurface: cropTool.surface }, edits, schedulePhotoExport, {
+    mountEditor({ preview: canvas, comparison: comparison.button, cropSurface: cropTool.surface }, edits, schedulePhotoExport, {
       crop: cropTool.open,
-      tune: () => { lookSelect.value = "custom"; syncTuneControls(); },
+      tune: syncTuneControls,
     }, (tool) => {
       if (tool === "crop") cropTool.close();
-      if (!clearComparison()) renderPreview();
+      if (!comparison.clear()) renderPreview();
     });
 
     canvas.addEventListener("webglcontextlost", () => {
@@ -918,14 +716,7 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
   }
   activeVideoAdapter = adapter;
 
-  const compareButton = document.createElement("button");
-  compareButton.type = "button";
-  compareButton.className = "compare-original";
-  compareButton.textContent = "Hold to see original";
-  compareButton.setAttribute("aria-pressed", "false");
 
-  const tuneControls = workspace.tune;
-  tuneControls.append(compareButton);
 
   const videoWarning = detectVideoDynamicRangeWarning(session.name, session.type);
   const scheduleVideoExport = (): void => {
@@ -988,149 +779,11 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
     }
   };
 
-  const parameterLabels: Readonly<Record<keyof PhotoStyle, string>> = {
-    exposure: "Exposure",
-    contrast: "Contrast",
-    saturation: "Saturation",
-    vibrance: "Vibrance",
-    warmth: "Warmth",
-    shadows: "Shadows",
-    highlights: "Highlights",
-    localContrast: "Local contrast",
-  };
-  const styleInputs = new Map<
-    keyof PhotoStyle,
-    { input: HTMLInputElement; output: HTMLOutputElement }
-  >();
-
-  const formatParameterValue = (key: keyof PhotoStyle, value: number): string => {
-    if (key === "localContrast") {
-      return value.toFixed(2);
-    }
-    return value > 0 ? `+${value.toFixed(2)}` : value.toFixed(2);
-  };
-
-  const settingsMatchSaved = (): boolean =>
-    JSON.stringify(edits.preview.style) === JSON.stringify(activeSavedPhotoSettings);
-
-  const presetStatus = document.createElement("p");
-  presetStatus.className = "preset-status";
-  presetStatus.setAttribute("aria-live", "polite");
-  const updatePresetStatus = (): void => {
-    presetStatus.textContent = settingsMatchSaved()
-      ? "Using saved default"
-      : "Unsaved session adjustments";
-  };
-  const strengthRow = document.createElement("label");
-  strengthRow.className = "tune-row";
-  strengthRow.htmlFor = "video-strength";
-  strengthRow.append(document.createTextNode("Strength"));
-  const strengthInput = document.createElement("input");
-  strengthInput.id = "video-strength";
-  strengthInput.type = "range";
-  strengthInput.min = "0";
-  strengthInput.max = "100";
-  strengthInput.step = "1";
-  strengthInput.setAttribute("aria-label", "Style strength");
-  const strengthOutput = document.createElement("output");
-  strengthOutput.htmlFor = strengthInput.id;
-  const strengthReset = document.createElement("button");
-  strengthReset.type = "button";
-  strengthReset.className = "tune-reset";
-  strengthReset.textContent = "Reset";
-  strengthRow.append(strengthInput, strengthOutput);
-  const strengthActions = document.createElement("div");
-  strengthActions.className = "tune-row-actions";
-  strengthActions.append(strengthReset);
-  tuneControls.append(strengthRow, strengthActions);
-
-  const syncTuneControls = (): void => {
-    strengthInput.value = String(edits.preview.style.strength);
-    strengthOutput.textContent = `${edits.preview.style.strength}%`;
-    for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
-      const control = styleInputs.get(key);
-      if (control) {
-        control.input.value = String(edits.preview.style.style[key]);
-        control.output.textContent = formatParameterValue(
-          key,
-          edits.preview.style.style[key],
-        );
-      }
-    }
-    updatePresetStatus();
-  };
-
-  strengthInput.addEventListener("input", () => {
-    edits.preview.style.strength = strengthInput.valueAsNumber;
-    syncTuneControls();
-    renderPreview();
-  });
-  strengthReset.addEventListener("click", () => {
-    edits.preview.style.strength = activeSavedPhotoSettings.strength;
-    syncTuneControls();
-    renderPreview();
-  });
-
-  for (const key of Object.keys(PHOTO_STYLE_RANGES) as (keyof PhotoStyle)[]) {
-    const [minimum, maximum] = PHOTO_STYLE_RANGES[key];
-    const row = document.createElement("label");
-    row.className = "tune-row";
-    row.htmlFor = `video-${key}`;
-    row.append(document.createTextNode(parameterLabels[key]));
-    const input = document.createElement("input");
-    input.id = `video-${key}`;
-    input.type = "range";
-    input.min = String(minimum);
-    input.max = String(maximum);
-    input.step = "0.01";
-    input.setAttribute("aria-label", parameterLabels[key]);
-    const output = document.createElement("output");
-    output.htmlFor = input.id;
-    row.append(input, output);
-    const reset = document.createElement("button");
-    reset.type = "button";
-    reset.className = "tune-reset";
-    reset.textContent = "Reset";
-    reset.setAttribute("aria-label", `Reset ${parameterLabels[key].toLowerCase()}`);
-    const actions = document.createElement("div");
-    actions.className = "tune-row-actions";
-    actions.append(reset);
-    tuneControls.append(row, actions);
-    styleInputs.set(key, { input, output });
-    input.addEventListener("input", () => {
-      edits.preview.style.style[key] = input.valueAsNumber;
-      syncTuneControls();
-      renderPreview();
-    });
-    reset.addEventListener("click", () => {
-      edits.preview.style.style[key] = activeSavedPhotoSettings.style[key];
-      syncTuneControls();
-      renderPreview();
-    });
-  }
-
-  const presetActions = document.createElement("div");
-  presetActions.className = "preset-actions";
-  const resetAll = document.createElement("button");
-  resetAll.type = "button";
-  resetAll.textContent = "Reset all";
-  const savePreset = document.createElement("button");
-  savePreset.type = "button";
-  savePreset.className = "save-default";
-  savePreset.textContent = "Save as default";
-  presetActions.append(resetAll);
-  workspace.presetPreferences.append(savePreset);
-  tuneControls.append(presetActions, presetStatus);
-
-  resetAll.addEventListener("click", () => {
-    edits.preview.style = clonePhotoStyleSettings(activeSavedPhotoSettings);
-    syncTuneControls();
-    renderPreview();
-  });
-  bindSaveDefault(savePreset, edits, updatePresetStatus);
+  const syncTuneControls = bindTune(workspace.tune, edits, () => activeSavedPhotoSettings, renderPreview, false);
+  bindSaveDefault(edits);
 
   const cropTool = bindCropTool(canvas, sourceSize, edits, renderPreview, () => manager === exportManager);
-  const clearComparison = bindComparison(compareButton, (active) => {
+  const comparison = bindComparison((active) => {
     comparingOriginal = active;
     renderPreview();
   });
@@ -1147,7 +800,7 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
 
   syncTuneControls();
   renderPreview();
-  mountEditor({ preview: canvas, playback: playback.element, cropSurface: cropTool.surface }, edits, scheduleVideoExport, {
+  mountEditor({ preview: canvas, comparison: comparison.button, playback: playback.element, cropSurface: cropTool.surface }, edits, scheduleVideoExport, {
     crop: () => {
       playback.setCropping(true);
       cropTool.open();
@@ -1158,7 +811,7 @@ async function setupVideoEditor(session: MediaSession): Promise<void> {
       cropTool.close();
       playback.setCropping(false);
     }
-    if (!clearComparison()) renderPreview();
+    if (!comparison.clear()) renderPreview();
   });
 }
 
