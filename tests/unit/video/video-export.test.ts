@@ -29,4 +29,10 @@ describe("video export sizing", () => {
       "no usable dimensions",
     );
   });
+
+  test("does not upscale a crop too narrow for even encoder dimensions", () => {
+    expect(() => fitVideoExportSize({ width: 1, height: 1080 })).toThrow(
+      "too small to encode without upscaling",
+    );
+  });
 });
