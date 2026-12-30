@@ -41,9 +41,12 @@ export class VideoSessionAdapter {
   readonly objectUrl: string;
   private frameCallbackId: number | null = null;
   private animationFrameId: number | null = null;
-  private disposed = false;
+  private readonly lifetime = new AbortController();
+
+  get signal(): AbortSignal {
+    return this.lifetime.signal;
+  }
   private onFrame: ((video: HTMLVideoElement) => void) | null = null;
-  private readonly visibilityHandler: () => void;
 
   constructor(blob: Blob, name: string) {
     if (!("HTMLVideoElement" in globalThis)) {
@@ -60,41 +63,45 @@ export class VideoSessionAdapter {
     this.video.src = this.objectUrl;
     this.video.preload = "auto";
     this.video.playsInline = true;
-    this.video.controls = true;
-    this.visibilityHandler = () => {
+    document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         this.stopFrameRendering();
       } else if (!this.video.paused) {
         this.scheduleFrame();
       }
-    };
-    document.addEventListener("visibilitychange", this.visibilityHandler);
+    }, { signal: this.signal });
   }
 
   async waitForReady(): Promise<void> {
-    if (this.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-      return;
+    this.signal.throwIfAborted();
+    if (this.video.error) throw new Error(this.decodeErrorMessage());
+    if (this.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      await new Promise<void>((resolve, reject) => {
+        const listeners = new AbortController();
+        const onAbort = (): void => {
+          listeners.abort();
+          reject(this.signal.reason);
+        };
+        const local = { signal: listeners.signal };
+        const cleanup = (): void => {
+          listeners.abort();
+          this.signal.removeEventListener("abort", onAbort);
+        };
+        this.signal.addEventListener("abort", onAbort, { once: true });
+        this.video.addEventListener("loadeddata", () => {
+          cleanup();
+          resolve();
+        }, local);
+        this.video.addEventListener("error", () => {
+          cleanup();
+          reject(new Error(this.decodeErrorMessage()));
+        }, local);
+      });
     }
-    await new Promise<void>((resolve, reject) => {
-      const onReady = (): void => {
-        cleanup();
-        if (this.video.videoWidth === 0 || this.video.videoHeight === 0) {
-          reject(new Error("The selected video has no usable dimensions."));
-          return;
-        }
-        resolve();
-      };
-      const onError = (): void => {
-        cleanup();
-        reject(new Error(this.decodeErrorMessage()));
-      };
-      const cleanup = (): void => {
-        this.video.removeEventListener("loadeddata", onReady);
-        this.video.removeEventListener("error", onError);
-      };
-      this.video.addEventListener("loadeddata", onReady);
-      this.video.addEventListener("error", onError);
-    });
+    this.signal.throwIfAborted();
+    if (!this.video.videoWidth || !this.video.videoHeight) {
+      throw new Error("The selected video has no usable dimensions.");
+    }
   }
 
   private decodeErrorMessage(): string {
@@ -128,23 +135,24 @@ export class VideoSessionAdapter {
   }
 
   renderOneFrame(onFrame: (video: HTMLVideoElement) => void): void {
-    if (!this.disposed) {
+    if (!this.signal.aborted) {
       onFrame(this.video);
     }
   }
 
   private scheduleFrame(): void {
-    if (this.disposed || this.video.paused || document.hidden) {
+    if (this.signal.aborted || this.video.paused || document.hidden) {
       this.stopFrameRendering();
       return;
     }
+    if (!this.onFrame || this.frameCallbackId !== null || this.animationFrameId !== null) return;
     const video = this.video as HTMLVideoElement & {
       requestVideoFrameCallback?: (callback: () => void) => number;
     };
     if (typeof video.requestVideoFrameCallback === "function") {
       this.frameCallbackId = video.requestVideoFrameCallback(() => {
         this.frameCallbackId = null;
-        if (!this.disposed && !this.video.paused && !document.hidden) {
+        if (!this.signal.aborted && !this.video.paused && !document.hidden) {
           this.onFrame?.(this.video);
           this.scheduleFrame();
         }
@@ -153,7 +161,7 @@ export class VideoSessionAdapter {
     }
     this.animationFrameId = requestAnimationFrame(() => {
       this.animationFrameId = null;
-      if (!this.disposed && !this.video.paused && !document.hidden) {
+      if (!this.signal.aborted && !this.video.paused && !document.hidden) {
         this.onFrame?.(this.video);
         this.scheduleFrame();
       }
@@ -161,13 +169,12 @@ export class VideoSessionAdapter {
   }
 
   dispose(): void {
-    if (this.disposed) {
+    if (this.signal.aborted) {
       return;
     }
-    this.disposed = true;
+    this.lifetime.abort();
     this.stopFrameRendering();
     this.onFrame = null;
-    document.removeEventListener("visibilitychange", this.visibilityHandler);
     this.video.pause();
     this.video.removeAttribute("src");
     this.video.load();

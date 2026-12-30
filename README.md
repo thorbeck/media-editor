@@ -18,6 +18,8 @@ The active workspace keeps the media visible while **Crop**, **Tune**, or **More
 
 Use **More** for photo destination export, preferences, replacement, or discard. **Save as default** saves only applied Tune settings. Cancelling or failing to share keeps the source and prepared file available for retry. If file sharing is unavailable, the app reports it and does not download a copy.
 
+Video uses a single styled preview with audible Play/Pause, seek, and elapsed time. Entering Crop pauses playback; seek to frame the shot without changing the draft. The selected frame stays paused after Apply or Cancel until Play is pressed. One crop applies to the entire clip.
+
 ## Principles
 
 - Android Chrome on Pixel 9 is the primary target; test on the actual device.
@@ -39,7 +41,7 @@ Vite + TypeScript; native DOM and Web Components where useful; Embla tokens/comp
 
 Photo geometry uses browser-oriented decoded source pixels as its coordinate system. Preview and export apply clockwise 90-degree turns, fine straightening around the source center, and the selected crop, in that order. Crop coordinates stay inside the valid, unblanked image content. Export uses the selected crop at its natural available resolution without intentional upscaling.
 
-The crop model supports independent Free dimensions and locked preset ratios. Explicit rectangles are stored relative to the full transformed frame. A quarter turn rotates the rectangle with that frame before reapplying the ratio; fine rotation preserves the source center and size of an explicit photo crop where they still fit. Changing aspect from a resolved rectangle keeps its center and fits the new ratio inside it where possible. Photo Crop shows the full transformed photo behind a dimmed rule-of-thirds frame. Drag inside to move, or drag an edge or corner to resize. With a keyboard, focus Move crop or a resize handle and use the arrow keys (Shift for larger steps). The committed crop remains the shared input to photo and video export.
+The crop model supports independent Free dimensions and locked preset ratios. Explicit rectangles are stored relative to the full transformed frame. A quarter turn rotates the rectangle with that frame before reapplying the ratio; fine rotation preserves the source center and size of an explicit photo crop where they still fit. Changing aspect from a resolved rectangle keeps its center and fits the new ratio inside it where possible. Crop shows the full transformed frame behind a dimmed rule-of-thirds frame. Drag inside to move, or drag an edge or corner to resize. With a keyboard, focus Move crop or a resize handle and use the arrow keys (Shift for larger steps). The committed crop remains the shared input to photo and video export.
 
 Photo Tune offers interpretations inspired by Gold 200, Portra 400 and Superia 400, plus neutral rendering. Strength and film controls are adjustable and can be saved as the default. Grain is deterministic at the rendered resolution; preview and export may have different grain patterns because their resolutions differ. Preset development is deferred; the workspace uses the existing presets and saved defaults.
 
@@ -110,7 +112,9 @@ Manual checks require a real device for install prompts and Chrome behavior. HTT
 - With each photo, rotate the phone between portrait and landscape. Open Crop, Tune, and More. Check that the preview fits each mode and long controls scroll inside their panel without scrolling the page. With a keyboard, check focus on open, Escape, and Crop Apply/Cancel.
 - Open the native share sheet, cancel, retry, and share to a receiving app. Check that the source remains available, the received file includes applied edits, and no copy appears in Downloads.
 - Relaunch the session offline. Verify that the preview and background preparation still work. Try an invalid import and confirm an error, then replace or discard the current media and check that the import view returns after discard.
-- Import a short video. Check the bounded playback controls, encoding progress, Cancel export and Retry export, and confirm that the shared MP4 plays with audio. Destination export should be shown only for photos.
+- Import a short video with audio. Play and seek in portrait and landscape. Confirm only one preview is visible and the document does not scroll. Open Tune and hold to compare on the same preview.
+- Open Crop during playback. Check that it pauses, then change the frame and seek with the scrubber. Check that the draft stays in place. Cancel and confirm the previous crop returns without starting an export. Apply a different crop and confirm the shared MP4 matches the frame for the entire clip and preserves audio.
+- Check video encoding progress, Cancel export and Retry export. Replace or discard a playing clip and confirm audio stops immediately. Destination export should be shown only for photos.
 
 ### Photo crop checks on Pixel 9
 

@@ -5,7 +5,7 @@ type WorkspaceMode = EditTool | "more";
 
 interface WorkspaceMedia {
   preview: HTMLCanvasElement;
-  playback?: HTMLVideoElement;
+  playback?: HTMLElement;
   cropSurface?: CropSurface;
   onEditOpen: (tool: EditTool) => void;
   onEditClose: (tool: EditTool, apply: boolean) => void;
@@ -73,9 +73,12 @@ export class EditorWorkspace {
 
   mount(media: WorkspaceMedia): void {
     this.media = media;
-    this.stage.replaceChildren(media.preview);
+    const previewStage = document.createElement("div");
+    previewStage.className = "preview-stage";
+    previewStage.append(media.preview);
+    if (media.cropSurface) previewStage.append(media.cropSurface.element);
+    this.stage.replaceChildren(previewStage);
     if (media.playback) this.stage.append(media.playback);
-    if (media.cropSurface) this.stage.append(media.cropSurface.element);
     this.tools.crop.button.disabled = false;
     this.tools.tune.button.disabled = false;
     this.destinationMenu.hidden = !this.destination.hasChildNodes();

@@ -208,6 +208,13 @@ summary:focus-visible,
   background: var(--embla-color-background);
 }
 
+.preview-stage {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .photo-preview {
   display: block;
   width: 100%;
@@ -221,10 +228,29 @@ summary:focus-visible,
 }
 
 .video-playback {
-  display: block;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  background: var(--surface);
+}
+
+.video-playback input {
   width: 100%;
-  height: clamp(48px, 15dvh, 8rem);
-  object-fit: contain;
+  min-height: 44px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.video-playback input:focus-visible {
+  outline: 3px solid var(--embla-color-focus-ring);
+}
+
+.video-time {
+  font-size: 0.825rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .workspace-status {
@@ -510,7 +536,7 @@ summary:focus-visible,
   }
 }
 
-/* Photo crop keeps its actions outside the scrollable options. */
+/* Crop keeps its actions outside the scrollable options. */
 .workspace:has(.crop-surface:not([hidden])) {
   grid-template:
     "header" auto
